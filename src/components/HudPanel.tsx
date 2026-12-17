@@ -3,14 +3,14 @@ import {
   Activity,
   Clipboard,
   Cpu,
-  Eye,
+  HelpCircle,
   Mic,
   MicOff,
   Minimize2,
   Music,
+  PhoneCall,
   Pin,
   PinOff,
-  RefreshCw,
   Send,
   Settings,
   Terminal,
@@ -24,26 +24,15 @@ import type { ChatMessage, ToolEvent, UltronSettings } from '../types';
 interface HudPanelProps {
   messages: ChatMessage[];
   settings: UltronSettings;
-  ollamaOnline: boolean;
-  models: string[];
-  geminiModels: string[];
   isThinking: boolean;
-  streamingText: string;
   liveToolEvents: ToolEvent[];
   isListening: boolean;
   isTranscribing: boolean;
   isSpeaking: boolean;
   interimTranscript: string;
   voiceError: string | null;
-  attachScreen: boolean;
-  liveScreen: boolean;
-  onToggleAttachScreen: () => void;
-  onToggleLiveScreen: () => void;
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
-  onRefreshModels: () => void;
-  onRefreshGeminiModels: () => void;
-  onSendMessage: (text: string, forceAttachScreen?: boolean) => void;
-  onAbortChat: () => void;
+  onSendMessage: (text: string) => void;
   onToggleVoice: () => void;
   onStopSpeaking: () => void;
   onCollapseToOrb: () => void;
@@ -54,26 +43,15 @@ interface HudPanelProps {
 export const HudPanel: React.FC<HudPanelProps> = ({
   messages,
   settings,
-  ollamaOnline,
-  models,
-  geminiModels,
   isThinking,
-  streamingText,
   liveToolEvents,
   isListening,
   isTranscribing,
   isSpeaking,
   interimTranscript,
   voiceError,
-  attachScreen,
-  liveScreen,
-  onToggleAttachScreen,
-  onToggleLiveScreen,
   onUpdateSettings,
-  onRefreshModels,
-  onRefreshGeminiModels,
   onSendMessage,
-  onAbortChat,
   onToggleVoice,
   onStopSpeaking,
   onCollapseToOrb,
@@ -90,8 +68,8 @@ export const HudPanel: React.FC<HudPanelProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() && !attachScreen) return;
-    onSendMessage(input.trim() || 'Tolong baca dan jelaskan apa yang ada di layar saya saat ini.');
+    if (!input.trim()) return;
+    onSendMessage(input.trim());
     setInput('');
   };
 
@@ -105,56 +83,18 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               className={`w-2.5 h-2.5 rounded-full ${
                 isThinking
                   ? 'bg-amber-400 animate-ping'
-                  : ollamaOnline
-                    ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
-                    : 'bg-zinc-500'
+                  : 'bg-red-500 shadow-[0_0_8px_#ef4444]'
               }`}
             />
           </div>
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold tracking-[0.2em] text-red-100">ULTRON</span>
-              <span
-                className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${
-                  settings.provider === 'bot'
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : settings.provider === 'openai'
-                      ? settings.openaiApiKey
-                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                      : settings.provider === 'gemini'
-                        ? settings.geminiApiKey
-                          ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-                          : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                        : ollamaOnline
-                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-red-500/15 text-red-400 border border-red-500/30'
-                }`}
-              >
-                {settings.provider === 'bot'
-                  ? 'BOT READY'
-                  : settings.provider === 'openai'
-                    ? settings.openaiApiKey
-                      ? 'GPT READY'
-                      : 'SET API KEY'
-                    : settings.provider === 'gemini'
-                      ? settings.geminiApiKey
-                        ? 'GEMINI READY'
-                        : 'SET API KEY'
-                      : ollamaOnline
-                        ? 'OLLAMA ON'
-                        : 'OFFLINE'}
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                BOT SIAP
               </span>
             </div>
-            <p className="text-[10px] text-zinc-400 truncate max-w-[160px]">
-              {settings.provider === 'bot'
-                ? 'Bot Cepat (Tanpa AI)'
-                : settings.provider === 'openai'
-                  ? settings.openaiModel
-                  : settings.provider === 'gemini'
-                    ? settings.geminiModel
-                    : settings.model || 'Pilih model Ollama'}
-            </p>
+            <p className="text-[10px] text-zinc-400">Bot Cepat • Kontrol PC & Suara</p>
           </div>
         </div>
 
@@ -211,7 +151,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       {showSettings && (
         <div className="p-3 bg-zinc-900/95 border-b border-red-500/20 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-red-300">Konfigurasi Otak AI & Kontrol</span>
+            <span className="font-semibold text-red-300">Pengaturan Suara & Tampilan</span>
             <button
               onClick={onClearChat}
               className="text-[10px] text-zinc-400 hover:text-red-400 underline"
@@ -220,213 +160,37 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             </button>
           </div>
 
-          {/* AI Provider Switcher */}
-          <div className="grid grid-cols-4 gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
-            {(
-              [
-                { id: 'bot', label: 'Bot Cepat' },
-                { id: 'ollama', label: 'Ollama' },
-                { id: 'openai', label: 'GPT' },
-                { id: 'gemini', label: 'Gemini' },
-              ] as const
-            ).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onUpdateSettings({ provider: p.id })}
-                className={`py-1 px-1.5 rounded-lg text-[11px] font-medium transition-colors ${
-                  settings.provider === p.id
-                    ? 'bg-red-600 text-white shadow'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.ttsEnabled}
+                onChange={(e) => onUpdateSettings({ ttsEnabled: e.target.checked })}
+                className="accent-red-500"
+              />
+              <span>Suara ULTRON (TTS)</span>
+            </label>
 
-          <div className="grid grid-cols-1 gap-2">
-            {settings.provider === 'bot' && (
-              <div className="p-2.5 rounded-xl bg-zinc-950 border border-emerald-500/25 text-[11px] text-zinc-300 leading-relaxed">
-                <span className="text-emerald-400 font-semibold">Mode Bot Cepat (Tanpa AI):</span>{' '}
-                Instan 0,1 detik, 0 API Key, 0 error AI! Coba:{' '}
-                <span className="text-red-300">"putar lagu..."</span>,{' '}
-                <span className="text-red-300">"cari file..."</span>,{' '}
-                <span className="text-red-300">"telepon ChatGPT"</span>, atau{' '}
-                <span className="text-red-300">"skill"</span>.
-              </div>
-            )}
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.alwaysOnTop}
+                onChange={(e) => onUpdateSettings({ alwaysOnTop: e.target.checked })}
+                className="accent-red-500"
+              />
+              <span>Melayang di Atas</span>
+            </label>
 
-            {settings.provider === 'ollama' && (
-              <>
-                <div>
-                  <label className="text-[10px] text-zinc-400 block mb-1">Ollama URL</label>
-                  <div className="flex gap-1.5">
-                    <input
-                      value={settings.baseUrl}
-                      onChange={(e) => onUpdateSettings({ baseUrl: e.target.value })}
-                      className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
-                      placeholder="http://127.0.0.1:11434"
-                    />
-                    <button
-                      onClick={onRefreshModels}
-                      title="Refresh daftar model Ollama"
-                      className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] text-zinc-400 block mb-1">Model Utama</label>
-                    <select
-                      value={settings.model}
-                      onChange={(e) => onUpdateSettings({ model: e.target.value })}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                    >
-                      {models.length === 0 ? (
-                        <option value={settings.model}>{settings.model || 'qwen2.5:7b'}</option>
-                      ) : (
-                        models.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[10px] text-zinc-400 block mb-1">
-                      Model Vision (Layar)
-                    </label>
-                    <select
-                      value={settings.visionModel}
-                      onChange={(e) => onUpdateSettings({ visionModel: e.target.value })}
-                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                    >
-                      <option value="">Sama dengan model utama</option>
-                      {models.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {settings.provider === 'openai' && (
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[10px] text-zinc-400 block mb-1">OpenAI API Key</label>
-                  <input
-                    type="password"
-                    value={settings.openaiApiKey}
-                    onChange={(e) => onUpdateSettings({ openaiApiKey: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
-                    placeholder="sk-..."
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-zinc-400 block mb-1">Model GPT</label>
-                  <select
-                    value={settings.openaiModel}
-                    onChange={(e) => onUpdateSettings({ openaiModel: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                  >
-                    <option value="gpt-4o-mini">gpt-4o-mini (Cepat & Hemat)</option>
-                    <option value="gpt-4o">gpt-4o (Pintar & Vision)</option>
-                    <option value="gpt-4.1-mini">gpt-4.1-mini</option>
-                    <option value="gpt-4.1">gpt-4.1</option>
-                  </select>
-                </div>
-              </div>
-            )}
-
-            {settings.provider === 'gemini' && (
-              <div className="space-y-2">
-                <div>
-                  <label className="text-[10px] text-zinc-400 block mb-1">Gemini API Key</label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="password"
-                      value={settings.geminiApiKey}
-                      onChange={(e) => onUpdateSettings({ geminiApiKey: e.target.value })}
-                      className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
-                      placeholder="AIza..."
-                    />
-                    <button
-                      type="button"
-                      onClick={onRefreshGeminiModels}
-                      title="Ambil daftar model Gemini aktif dari API"
-                      className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-[10px] text-zinc-400 block mb-1">Model Gemini</label>
-                  <select
-                    value={settings.geminiModel}
-                    onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                  >
-                    {geminiModels.length > 0 ? (
-                      geminiModels.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Cepat & Vision)</option>
-                        <option value="gemini-3.8-flash">gemini-3.8-flash (Pintar & Vision)</option>
-                        <option value="gemini-4-neon">gemini-4-neon (Cepat Gen-4)</option>
-                        <option value="gemini-4-carbon">gemini-4-carbon (Terkuat Gen-4)</option>
-                        <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={settings.enablePcControl}
-                  onChange={(e) => onUpdateSettings({ enablePcControl: e.target.checked })}
-                  className="accent-red-500"
-                />
-                <span>Kontrol Penuh PC</span>
-              </label>
-
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={settings.ttsEnabled}
-                  onChange={(e) => onUpdateSettings({ ttsEnabled: e.target.checked })}
-                  className="accent-red-500"
-                />
-                <span>Suara ULTRON (TTS)</span>
-              </label>
-
-              <select
-                value={settings.voiceLang}
-                onChange={(e) =>
-                  onUpdateSettings({ voiceLang: e.target.value as 'id-ID' | 'en-US' })
-                }
-                className="ml-auto bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px]"
-              >
-                <option value="id-ID">Bahasa: ID</option>
-                <option value="en-US">Language: EN</option>
-              </select>
-            </div>
+            <select
+              value={settings.voiceLang}
+              onChange={(e) =>
+                onUpdateSettings({ voiceLang: e.target.value as 'id-ID' | 'en-US' })
+              }
+              className="ml-auto bg-zinc-950 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px]"
+            >
+              <option value="id-ID">Bahasa: ID</option>
+              <option value="en-US">Language: EN</option>
+            </select>
           </div>
         </div>
       )}
@@ -434,33 +198,15 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       {/* Quick Action Chips */}
       <div className="px-3 py-2 border-b border-zinc-800/80 flex items-center gap-1.5 overflow-x-auto">
         <button
-          onClick={() =>
-            onSendMessage('Tolong lihat layar saya sekarang dan jelaskan apa yang sedang tampil.', true)
-          }
+          onClick={() => onSendMessage('Telepon ChatGPT')}
           disabled={isThinking}
-          className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-[11px] text-red-300 transition-colors"
+          className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] text-emerald-300 transition-colors"
         >
-          <Eye className="w-3 h-3" />
-          <span>Baca Layar</span>
+          <PhoneCall className="w-3 h-3" />
+          <span>Call GPT</span>
         </button>
         <button
-          onClick={onToggleLiveScreen}
-          title="Jika aktif, ULTRON otomatis melihat layar kamu di setiap chat/suara"
-          className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] transition-colors ${
-            liveScreen
-              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
-              : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400'
-          }`}
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              liveScreen ? 'bg-emerald-400 animate-ping' : 'bg-zinc-500'
-            }`}
-          />
-          <span>Live Layar</span>
-        </button>
-        <button
-          onClick={() => onSendMessage('Putarkan lagu santai di YouTube')}
+          onClick={() => onSendMessage('Putar lagu santai di YouTube')}
           disabled={isThinking}
           className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] text-zinc-300 transition-colors"
         >
@@ -468,7 +214,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           <span>Putar Musik</span>
         </button>
         <button
-          onClick={() => onSendMessage('Cek status CPU, RAM, dan aplikasi yang sedang terbuka')}
+          onClick={() => onSendMessage('Cek status PC')}
           disabled={isThinking}
           className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] text-zinc-300 transition-colors"
         >
@@ -476,12 +222,20 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           <span>Status PC</span>
         </button>
         <button
-          onClick={() => onSendMessage('Baca isi clipboard saya sekarang')}
+          onClick={() => onSendMessage('Baca clipboard')}
           disabled={isThinking}
           className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] text-zinc-300 transition-colors"
         >
           <Clipboard className="w-3 h-3 text-cyan-400" />
           <span>Clipboard</span>
+        </button>
+        <button
+          onClick={() => onSendMessage('skill')}
+          disabled={isThinking}
+          className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] text-zinc-300 transition-colors"
+        >
+          <HelpCircle className="w-3 h-3 text-red-300" />
+          <span>Skill</span>
         </button>
       </div>
 
@@ -492,19 +246,14 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             <div className="w-14 h-14 rounded-full bg-red-950/60 border border-red-500/40 flex items-center justify-center mb-3 shadow-[0_0_24px_rgba(239,68,68,0.2)]">
               <Zap className="w-6 h-6 text-red-400" />
             </div>
-            <h3 className="text-sm font-semibold text-zinc-100">ULTRON Siap Melayani</h3>
+            <h3 className="text-sm font-semibold text-zinc-100">ULTRON Siap Bos!</h3>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Bicara lewat mic atau ketik perintah. Coba: <br />
+              Klik Mic atau ketik perintah langsung: <br />
               <span className="text-red-300">"Putar lagu Coldplay"</span>,{' '}
-              <span className="text-red-300">"Buka Chrome"</span>, atau{' '}
-              <span className="text-red-300">"Baca layar pencarian ku"</span>.
+              <span className="text-red-300">"Buka Chrome"</span>,{' '}
+              <span className="text-red-300">"Cari file skripsi di explorer"</span>, atau{' '}
+              <span className="text-emerald-300">"Telepon ChatGPT"</span>.
             </p>
-            {!ollamaOnline && (
-              <div className="mt-3 p-2.5 rounded-xl bg-red-950/50 border border-red-500/30 text-[11px] text-red-200">
-                Ollama belum terdeteksi di <code className="text-red-300">{settings.baseUrl}</code>.
-                Jalankan <code className="text-red-300">ollama serve</code> di PC Windows kamu.
-              </div>
-            )}
           </div>
         )}
 
@@ -520,14 +269,6 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                   : 'bg-zinc-900/95 border border-zinc-800 text-zinc-100 rounded-bl-sm'
               }`}
             >
-              {msg.imagePreview && (
-                <img
-                  src={`data:image/jpeg;base64,${msg.imagePreview}`}
-                  alt="Screen Capture"
-                  className="rounded-lg mb-2 border border-red-500/30 max-h-32 object-cover"
-                />
-              )}
-
               {msg.tools && msg.tools.length > 0 && (
                 <div className="mb-2 space-y-1">
                   {msg.tools.map((t, idx) => (
@@ -538,9 +279,11 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                       <Terminal className="w-3 h-3 text-red-400 shrink-0 mt-0.5" />
                       <div className="min-w-0">
                         <span className="font-mono text-red-300">{t.name}</span>
-                        <span className="text-zinc-500 ml-1 truncate">
-                          ({JSON.stringify(t.args)})
-                        </span>
+                        {Object.keys(t.args).length > 0 && (
+                          <span className="text-zinc-500 ml-1 truncate">
+                            ({JSON.stringify(t.args)})
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -564,22 +307,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 <span>Menjalankan {t.name}...</span>
               </div>
             ))}
-            <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-100">
-              {streamingText ? (
-                <div className="whitespace-pre-wrap break-words">{streamingText}</div>
-              ) : (
-                <div className="flex items-center gap-2 text-zinc-400">
-                  <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-                  <span>ULTRON sedang memproses...</span>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={onAbortChat}
-                className="mt-2 text-[10px] text-red-400 hover:text-red-300 underline"
-              >
-                Batalkan
-              </button>
+            <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
+              <span>Menjalankan perintah...</span>
             </div>
           </div>
         )}
@@ -612,21 +342,8 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       >
         <button
           type="button"
-          onClick={onToggleAttachScreen}
-          title="Lampirkan tangkapan layar saat ini"
-          className={`p-2 rounded-xl border transition-colors ${
-            attachScreen
-              ? 'bg-red-500/25 border-red-500 text-red-300'
-              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <Eye className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
           onClick={onToggleVoice}
-          title={isListening ? 'Stop mendengarkan' : 'Bicara ke ULTRON'}
+          title={isListening ? 'Stop & kirim suara' : 'Bicara ke ULTRON'}
           className={`p-2 rounded-xl border transition-all ${
             isListening
               ? 'bg-cyan-500 border-cyan-300 text-black animate-pulse'
@@ -639,11 +356,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={
-            attachScreen
-              ? 'Tanya sesuatu tentang layar kamu...'
-              : 'Perintah untuk ULTRON...'
-          }
+          placeholder="Perintah untuk ULTRON (misal: buka Chrome)..."
           className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-red-500/70"
         />
 
@@ -662,7 +375,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
 
         <button
           type="submit"
-          disabled={isThinking || (!input.trim() && !attachScreen)}
+          disabled={isThinking || !input.trim()}
           className="p-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white transition-colors"
         >
           <Send className="w-4 h-4" />

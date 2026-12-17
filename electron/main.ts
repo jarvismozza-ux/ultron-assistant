@@ -10,18 +10,15 @@ import {
   Tray,
   nativeImage,
 } from 'electron';
-import { captureScreen, getSystemStats } from './pcControl';
-import { abortActiveChat, checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
-import { listGeminiModels } from './cloudClients';
+import { runSkillBotOnly } from './skills';
 import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
-import type { UltronChatRequest } from './preload';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let currentMode: 'orb' | 'hud' = 'orb';
 
 const ORB_SIZE = { width: 124, height: 124 };
-const HUD_SIZE = { width: 440, height: 660 };
+const HUD_SIZE = { width: 420, height: 620 };
 
 const isDev = !app.isPackaged;
 
@@ -63,10 +60,9 @@ function createWindow() {
 }
 
 function createTray() {
-  // Simple 16x16 crimson icon buffer for system tray
   const icon = nativeImage.createEmpty();
   tray = new Tray(icon);
-  tray.setToolTip('ULTRON Local AI (Alt+U)');
+  tray.setToolTip('ULTRON Bot (Alt+U)');
   const contextMenu = Menu.buildFromTemplate([
     {
       label: 'Tampilkan / Sembunyikan ULTRON (Alt+U)',
@@ -109,7 +105,6 @@ function setWindowMode(mode: 'orb' | 'hud') {
 
   const target = mode === 'orb' ? ORB_SIZE : HUD_SIZE;
 
-  // Keep bottom-right anchored or clamp inside screen work area
   let newX = bounds.x + (bounds.width - target.width);
   let newY = bounds.y + (bounds.height - target.height);
 
@@ -131,9 +126,8 @@ function toggleVisibilityOrMode() {
 }
 
 app.whenReady().then(() => {
-  // Allow microphone & media permissions for Voice Commands
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    if (permission === 'media' || permission === 'audioCapture' as string) {
+    if (permission === 'media' || (permission as string) === 'audioCapture') {
       callback(true);
       return;
     }
@@ -182,41 +176,10 @@ ipcMain.handle('app:quit', () => {
   app.quit();
 });
 
-ipcMain.handle('ollama:check', async (_event, baseUrl: string) => {
-  return checkOllamaStatus(baseUrl);
-});
-
-ipcMain.handle('ollama:models', async (_event, baseUrl: string) => {
-  return listOllamaModels(baseUrl);
-});
-
-ipcMain.handle('gemini:models', async (_event, apiKey: string) => {
-  return listGeminiModels(apiKey);
-});
-
-ipcMain.handle('ollama:chat', async (event, req: UltronChatRequest) => {
-  return runUltronChat(
-    req,
-    (toolEvent) => {
-      event.sender.send('ultron:tool-event', toolEvent);
-    },
-    (chunk) => {
-      event.sender.send('ultron:chat-stream', chunk);
-    }
-  );
-});
-
-ipcMain.handle('ollama:abort', () => {
-  abortActiveChat();
-  return true;
-});
-
-ipcMain.handle('pc:capture-screen', async () => {
-  return captureScreen();
-});
-
-ipcMain.handle('pc:system-stats', async () => {
-  return getSystemStats();
+ipcMain.handle('bot:command', async (event, text: string) => {
+  return runSkillBotOnly(text, (toolEvent) => {
+    event.sender.send('ultron:tool-event', toolEvent);
+  });
 });
 
 ipcMain.handle('tts:speak', async (_event, text: string, lang: 'id-ID' | 'en-US') => {

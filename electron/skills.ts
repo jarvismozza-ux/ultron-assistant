@@ -1,4 +1,5 @@
 import {
+  callChatGptVoice,
   getClipboardText,
   getSystemStats,
   mediaControl,
@@ -19,6 +20,20 @@ export interface SkillMatch {
   formatReply: (res: ToolResult) => string;
 }
 
+function pick<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+function cleanFiller(text: string): string {
+  return text
+    .replace(
+      /\b(ultron|bro|bos|tolong|coba|dong|deh|ya|nih|sih|dongg|plis|please|sekarang|aja|dulu|bentar|saya|aku|ku)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const WEB_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   yt: 'https://www.youtube.com',
@@ -37,13 +52,13 @@ const WEB_SHORTCUTS: Record<string, string> = {
 };
 
 export const SKILL_LIST_INFO = [
-  '• Buka aplikasi: "buka Chrome", "buka WhatsApp", "buka CapCut"',
+  '• Telepon ChatGPT: "telepon ChatGPT" / "call GPT" / "ngobrol sama ChatGPT"',
   '• Putar lagu: "putar lagu Coldplay", "setel musik di Spotify"',
+  '• Buka aplikasi: "buka Chrome", "buka WhatsApp", "buka CapCut"',
   '• Cari file PC: "cari file skripsi di file explorer"',
   '• Cari di web: "cari resep nasi goreng"',
   '• Kontrol media: "pause", "next lagu", "volume naik", "mute"',
-  '• Telepon ChatGPT: "telepon ChatGPT" / "ngobrol sama ChatGPT"',
-  '• Sistem PC: "cek status PC", "baca clipboard"',
+  '• Info PC & Waktu: "cek status PC", "jam berapa", "baca clipboard"',
 ].join('\n');
 
 export function matchLocalSkill(userText: string): SkillMatch | null {
@@ -52,38 +67,151 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
   if (!lower) return null;
 
   // 1. Help / List Skills
-  if (/^(skill|skills|bantuan|help|bisa apa|menu|perintah)/i.test(lower)) {
+  if (/^(skill|skills|bantuan|help|bisa apa|menu|daftar perintah|perintah)/i.test(lower)) {
     return {
       skillId: 'help',
       toolName: 'list_skills',
       args: {},
       run: async () => ({ success: true, output: SKILL_LIST_INFO }),
-      formatReply: () => `Ini daftar skill yang udah bisa aku jalanin Bos:\n${SKILL_LIST_INFO}`,
+      formatReply: () =>
+        `${pick([
+          'Ini dia skill yang udah aku kuasai Bos:',
+          'Siap Bos, ini daftar hal yang bisa langsung aku kerjain:',
+          'Catat ya Bos, ini kemampuan aku sekarang:',
+        ])}\n${SKILL_LIST_INFO}`,
     };
   }
 
-  // 2. Telepon / Voice ChatGPT
-  if (/(telepon|telpon|call|ngobrol|voice)\s*(sama|ke|dengan)?\s*(chat\s*gpt|gpt)/i.test(lower)) {
+  // 2. Casual Greetings & Small Talk (Varied & Natural!)
+  if (/^(halo|hai|hi|hello|hey|p|oy|woi|ultron|pagi|siang|sore|malam)(\s+(ultron|bro|bos))?[!?.]*$/i.test(lower)) {
+    return {
+      skillId: 'greeting',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'greeting' }),
+      formatReply: () =>
+        pick([
+          'Halo Bos! Ada yang bisa aku bantu sekarang?',
+          'Hadir Bos! Mau buka aplikasi, puter lagu, atau cari file nih?',
+          'Siap komandan! Tinggal sebut aja perintahnya.',
+          'Yo Bos! Sistem ULTRON siaga penuh, mau ngapain kita?',
+        ]),
+    };
+  }
+
+  if (/(apa kabar|gimana kabar|sehat|lagi apa|ngapain)/i.test(lower)) {
+    return {
+      skillId: 'smalltalk',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'smalltalk' }),
+      formatReply: () =>
+        pick([
+          'Aman terkendali Bos! CPU adem, siap nerima perintah kapan aja.',
+          'Lagi standby nungguin perintah seru dari kamu nih Bos!',
+          'Sehat walafiat Bos, nol error hari ini. Kamu butuh apa?',
+        ]),
+    };
+  }
+
+  if (/(makasih|terima kasih|thanks|thank you|thx|mantap|keren|good job|sip)/i.test(lower)) {
+    return {
+      skillId: 'thanks',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'thanks' }),
+      formatReply: () =>
+        pick([
+          'Sama-sama Bos! Senang bisa bantu.',
+          'Siap Bos, tinggal panggil lagi kalau butuh!',
+          'Mantap! Ada lagi yang mau diurus?',
+        ]),
+    };
+  }
+
+  if (/(siapa kamu|kamu siapa|namamu siapa|ultron itu apa)/i.test(lower)) {
+    return {
+      skillId: 'identity',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'identity' }),
+      formatReply: () =>
+        pick([
+          'Aku ULTRON, asisten desktop pribadi kamu Bos. Cepat, sigap, dan tanpa ribet!',
+          'Kenalin, ULTRON! Tugas aku bikin hidup kamu di PC jauh lebih praktis.',
+        ]),
+    };
+  }
+
+  // 3. Time & Date
+  if (/(jam berapa|pukul berapa|waktu sekarang)/i.test(lower)) {
+    const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return {
+      skillId: 'time',
+      toolName: 'get_time',
+      args: {},
+      run: async () => ({ success: true, output: jam }),
+      formatReply: () =>
+        pick([
+          `Sekarang jam ${jam} Bos.`,
+          `Di jam sistem, sekarang pukul ${jam} Bos.`,
+        ]),
+    };
+  }
+
+  if (/(tanggal berapa|hari apa|hari ini tanggal)/i.test(lower)) {
+    const tgl = new Date().toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    return {
+      skillId: 'date',
+      toolName: 'get_date',
+      args: {},
+      run: async () => ({ success: true, output: tgl }),
+      formatReply: () => `Hari ini ${tgl} Bos.`,
+    };
+  }
+
+  // 4. Call / Voice ChatGPT (Opens ChatGPT app & clicks Voice button)
+  if (
+    /(telepon|telpon|nelpon|call|ngobrol|voice|suara)\s*(sama|ke|dengan|in)?\s*(chat\s*gpt|gpt)/i.test(
+      lower
+    ) ||
+    /(chat\s*gpt|gpt)\s*(voice|telepon|telpon|call)/i.test(lower)
+  ) {
     return {
       skillId: 'chatgpt_voice',
-      toolName: 'open_url',
-      args: { url: 'https://chatgpt.com' },
-      run: async () => openUrl('https://chatgpt.com'),
-      formatReply: (res) =>
-        res.success
-          ? 'Siap Bos, ChatGPT udah aku bukain! Tinggal klik ikon Voice / telepon di pojok kanan bawah ChatGPT buat ngobrol.'
-          : `Gagal buka ChatGPT Bos: ${res.output}`,
+      toolName: 'call_chatgpt_voice',
+      args: {},
+      run: async () => callChatGptVoice(),
+      formatReply: (res) => {
+        if (res.output.startsWith('CLICKED_')) {
+          return pick([
+            'Siap Bos! ChatGPT udah kebuka dan tombol teleponnya langsung aku pencet. Silakan ngobrol!',
+            'Beres Bos! Mode suara ChatGPT udah aktif, langsung aja ngobrol.',
+          ]);
+        }
+        return pick([
+          'ChatGPT udah aku bukain di depan layar Bos! Kalau tombol teleponnya belum kepencet otomatis, tinggal klik sekali di ikon voice-nya ya.',
+          'Siap Bos, aplikasi ChatGPT udah tampil di layar!',
+        ]);
+      },
     };
   }
 
-  // 3. Play Music (YouTube / Spotify)
+  // 5. Play Music (YouTube / Spotify) - flexible Indonesian phrasing
   const musicMatch = lower.match(
-    /(?:putar|putarin|setel|mainkan|play|dengar|dengerin)\s+(?:lagu|musik|video|youtube)?\s*(.+)/i
+    /(?:putar|puter|putarin|puterin|setel|stel|mainkan|mainin|play|dengar|dengerin|nyalain)\s+(?:lagu|musik|video|youtube)?\s*(.+)/i
   );
-  if (musicMatch && musicMatch[1]) {
-    const query = musicMatch[1]
-      .replace(/\b(di youtube|di spotify|dong|tolong|ya|plis|please)\b/gi, '')
-      .trim();
+  const directSongMatch = lower.match(/(?:lagu|musik)\s+(.+)/i);
+  const rawMusicQuery = musicMatch?.[1] || directSongMatch?.[1];
+  if (rawMusicQuery) {
+    const query = cleanFiller(
+      rawMusicQuery.replace(/\b(di youtube|di spotify|youtube|spotify)\b/gi, '')
+    );
     if (query) {
       const platform = lower.includes('spotify') ? 'spotify' : 'youtube';
       return {
@@ -93,25 +221,31 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         run: async () => playMusic(query, platform),
         formatReply: (res) =>
           res.success
-            ? `Gas Bos, langsung aku puterin "${query}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}!`
+            ? pick([
+                `Gas Bos! Langsung aku puterin "${query}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}.`,
+                `Siap Bos, "${query}" meluncur buat nemenin kamu!`,
+                `Oke Bos, lagi nyetel "${query}" sekarang!`,
+              ])
             : `Waduh Bos, gagal muter lagu: ${res.output}`,
       };
     }
   }
 
-  // 4. Open YouTube + optional query
+  // 6. Open YouTube + optional query
   const ytOpenMatch = lower.match(/(?:buka|bukain|open)\s+youtube(?:\s+(.+))?/i);
   if (ytOpenMatch) {
-    const query = (ytOpenMatch[1] || '')
-      .replace(/\b(dong|tolong|ya|dan putar|putar)\b/gi, '')
-      .trim();
+    const query = cleanFiller((ytOpenMatch[1] || '').replace(/\b(dan putar|putar)\b/gi, ''));
     if (query) {
       return {
         skillId: 'music',
         toolName: 'play_music',
         args: { query, platform: 'youtube' },
         run: async () => playMusic(query, 'youtube'),
-        formatReply: () => `Siap Bos, langsung muterin "${query}" di YouTube!`,
+        formatReply: () =>
+          pick([
+            `Siap Bos, langsung muterin "${query}" di YouTube!`,
+            `Gas, "${query}" udah kebuka di YouTube Bos!`,
+          ]),
       };
     }
     return {
@@ -119,18 +253,20 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       toolName: 'open_url',
       args: { url: 'https://www.youtube.com' },
       run: async () => openUrl('https://www.youtube.com'),
-      formatReply: () => 'Siap Bos, YouTube udah kebuka di browser!',
+      formatReply: () =>
+        pick([
+          'Siap Bos, YouTube udah kebuka di browser!',
+          'YouTube meluncur Bos, mau nonton apa nih?',
+        ]),
     };
   }
 
-  // 5. Open Website or Windows App
+  // 7. Open Website or Windows App
   const openAnyMatch = lower.match(
-    /^(?:tolong\s+|coba\s+|ultron\s+)?(?:buka|bukain|open|jalankan|launch)\s+(.+)/i
+    /(?:buka|bukain|open|jalankan|launch|tampilkan)\s+(.+)/i
   );
   if (openAnyMatch && openAnyMatch[1]) {
-    const target = openAnyMatch[1]
-      .replace(/\b(aplikasi|app|dong|tolong|ya|sekarang|plis|please|saya|ku)\b/gi, '')
-      .trim();
+    const target = cleanFiller(openAnyMatch[1].replace(/\b(aplikasi|app)\b/gi, ''));
     if (WEB_SHORTCUTS[target]) {
       const url = WEB_SHORTCUTS[target];
       return {
@@ -138,7 +274,11 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         toolName: 'open_url',
         args: { url },
         run: async () => openUrl(url),
-        formatReply: () => `Beres Bos, ${target} udah langsung kebuka di browser!`,
+        formatReply: () =>
+          pick([
+            `Beres Bos, ${target} udah langsung kebuka di browser!`,
+            `Siap Bos, ${target} meluncur di layar!`,
+          ]),
       };
     }
     if (/^https?:\/\/|^[a-z0-9-]+\.(com|id|org|net|io|ai|co)/i.test(target)) {
@@ -158,14 +298,18 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         run: async () => openApp(target),
         formatReply: (res) =>
           res.success
-            ? `Siap Bos, ${target} udah langsung meluncur di layar!`
+            ? pick([
+                `Siap Bos, ${target} udah langsung kebuka di layar!`,
+                `Beres! ${target} udah aku jalanin Bos.`,
+                `Meluncur Bos, ${target} udah siap dipakai!`,
+              ])
             : `Waduh Bos, ${res.output}`,
       };
     }
   }
 
-  // 6. Search Local Files vs Search Web
-  const searchMatch = lower.match(/(?:cari|carikan|search|googling)\s+(.+)/i);
+  // 8. Search Local Files vs Search Web
+  const searchMatch = lower.match(/(?:cari|cariin|carikan|search|googling|temukan|dimana|di mana)\s+(.+)/i);
   if (searchMatch && searchMatch[1]) {
     const rawQ = searchMatch[1];
     const isLocalFileSearch =
@@ -173,12 +317,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         lower
       );
     if (isLocalFileSearch) {
-      const fileQuery = rawQ
-        .replace(
-          /\b(file|folder|dokumen|di file explorer|di explorer|file explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|dong|tolong|saya|ku|yg|yang|bernama|namanya)\b/gi,
+      const fileQuery = cleanFiller(
+        rawQ.replace(
+          /\b(file|folder|dokumen|di file explorer|di explorer|file explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|yg|yang|bernama|namanya)\b/gi,
           ''
         )
-        .trim();
+      );
       if (fileQuery) {
         return {
           skillId: 'file_search',
@@ -186,24 +330,33 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
           args: { query: fileQuery },
           run: async () => searchLocalFiles(fileQuery, true),
           formatReply: (res) =>
-            res.success ? `Ketemu Bos!\n${res.output}` : res.output,
+            res.success
+              ? `${pick([
+                  'Ketemu Bos! File Explorer udah aku arahin ke lokasinya:',
+                  'Dapet nih Bos! Ini hasil pencariannya:',
+                ])}\n${res.output}`
+              : res.output,
         };
       }
     } else {
-      const webQ = rawQ.replace(/\b(di google|di youtube|dong|tolong)\b/gi, '').trim();
+      const webQ = cleanFiller(rawQ.replace(/\b(di google|di youtube)\b/gi, ''));
       const engine = lower.includes('youtube') ? 'youtube' : 'google';
       return {
         skillId: 'web_search',
         toolName: 'search_web',
         args: { query: webQ, engine },
         run: async () => searchWeb(webQ, engine),
-        formatReply: () => `Udah aku cariin "${webQ}" di ${engine}, silakan dicek Bos!`,
+        formatReply: () =>
+          pick([
+            `Udah aku cariin "${webQ}" di ${engine}, silakan dicek Bos!`,
+            `Gas, hasil pencarian "${webQ}" udah kebuka di browser Bos!`,
+          ]),
       };
     }
   }
 
-  // 7. System Stats & Clipboard
-  if (/(cek|status|info)\s+(pc|cpu|ram|komputer|laptop|sistem)/i.test(lower)) {
+  // 9. System Stats & Clipboard
+  if (/(cek|status|info|kondisi)\s*(pc|cpu|ram|komputer|laptop|sistem)/i.test(lower)) {
     return {
       skillId: 'system_stats',
       toolName: 'get_system_stats',
@@ -212,7 +365,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       formatReply: (res) => `Ini kondisi PC kamu sekarang Bos:\n${res.output}`,
     };
   }
-  if (/(baca|cek|isi)\s+clipboard/i.test(lower)) {
+  if (/(baca|cek|isi|lihat)\s+clipboard/i.test(lower)) {
     return {
       skillId: 'clipboard',
       toolName: 'get_clipboard',
@@ -222,50 +375,70 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 8. Media Controls
-  if (/(pause|jeda|stop lagu|berhenti lagu|lanjut lagu)/i.test(lower)) {
+  // 10. Media Controls
+  if (/(pause|jeda|stop lagu|berhenti lagu|lanjut lagu|play lagu)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
       args: { action: 'play_pause' },
       run: async () => mediaControl('play_pause'),
-      formatReply: () => 'Siap Bos, play/pause udah diatur!',
+      formatReply: () =>
+        pick([
+          'Siap Bos, play/pause udah diatur!',
+          'Oke Bos, pemutarannya udah aku toggle!',
+        ]),
     };
   }
-  if (/(lagu selanjutnya|next lagu|next track)/i.test(lower)) {
+  if (/(lagu selanjutnya|next lagu|next track|ganti lagu|skip lagu)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
       args: { action: 'next' },
       run: async () => mediaControl('next'),
-      formatReply: () => 'Gas ke lagu berikutnya Bos!',
+      formatReply: () =>
+        pick([
+          'Gas ke lagu berikutnya Bos!',
+          'Skip! Pindah ke track selanjutnya Bos.',
+        ]),
     };
   }
-  if (/(besarin|naikkan|kencangkan)\s+(suara|volume)/i.test(lower)) {
+  if (/(besarin|naikkan|naikin|kencangkan|tambah)\s+(suara|volume)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
       args: { action: 'volume_up' },
       run: async () => mediaControl('volume_up'),
-      formatReply: () => 'Volume udah dinaikkin Bos!',
+      formatReply: () =>
+        pick([
+          'Volume udah dinaikkin Bos!',
+          'Siap, suaranya udah lebih kenceng Bos!',
+        ]),
     };
   }
-  if (/(kecilin|kecilkan|turunkan)\s+(suara|volume)/i.test(lower)) {
+  if (/(kecilin|kecilkan|turunkan|turunin|pelankan)\s+(suara|volume)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
       args: { action: 'volume_down' },
       run: async () => mediaControl('volume_down'),
-      formatReply: () => 'Volume udah dikecilin Bos!',
+      formatReply: () =>
+        pick([
+          'Volume udah dikecilin Bos!',
+          'Oke Bos, suaranya udah dipelanin.',
+        ]),
     };
   }
-  if (/(mute|bisukan)\s*(suara|volume)?/i.test(lower)) {
+  if (/(mute|bisukan|matikan suara|senyapkan)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
       args: { action: 'mute' },
       run: async () => mediaControl('mute'),
-      formatReply: () => 'Suara di-mute dulu Bos!',
+      formatReply: () =>
+        pick([
+          'Suara di-mute dulu Bos!',
+          'Mode senyap aktif Bos!',
+        ]),
     };
   }
 
@@ -279,22 +452,27 @@ export async function runSkillBotOnly(
 ): Promise<{ reply: string; toolsExecuted: ToolEvent[] }> {
   const matched = matchLocalSkill(userText);
   if (!matched) {
-    const reply =
-      'Belum ada skill untuk perintah itu Bos (Mode Bot Cepat tidak pakai otak AI). Coba ketik "skill" untuk lihat daftar perintah, atau pindah ke Gemini/GPT/Ollama di Settings!';
+    const reply = pick([
+      `Hmm aku belum nangkap perintah "${userText}" Bos. Coba sebut kayak "putar lagu...", "buka Chrome", "cari file...", atau "telepon ChatGPT"!`,
+      `Skill untuk "${userText}" belum ada nih Bos. Ketik "skill" buat lihat apa aja yang udah bisa aku kerjain!`,
+    ]);
     onStreamChunk?.(reply);
     return { reply, toolsExecuted: [] };
   }
 
   const res = await matched.run();
+  const isPureChat = matched.toolName === 'chat_reply' || matched.toolName === 'get_time' || matched.toolName === 'get_date';
   const event: ToolEvent = {
     name: matched.toolName,
     args: matched.args,
     output: res.output,
     success: res.success,
   };
-  onToolEvent?.(event);
+  if (!isPureChat) {
+    onToolEvent?.(event);
+  }
 
   const reply = matched.formatReply(res);
   onStreamChunk?.(reply);
-  return { reply, toolsExecuted: [event] };
+  return { reply, toolsExecuted: isPureChat ? [] : [event] };
 }

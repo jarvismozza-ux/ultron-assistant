@@ -396,3 +396,111 @@ $results | Select-Object -First 8 | ForEach-Object { $_.FullName }
     return { success: false, output: `Gagal mencari file: ${msg}` };
   }
 }
+
+export async function callChatGptVoice(): Promise<ToolResult> {
+  if (!isWindows) {
+    await shell.openExternal('https://chatgpt.com');
+    return { success: true, output: 'Membuka ChatGPT di browser.' };
+  }
+
+  try {
+    const psScript = `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class WinHelper {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+  public static void ClickAt(int x, int y) {
+    SetCursorPos(x, y);
+    System.Threading.Thread.Sleep(80);
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  }
+}
+"@
+
+function Find-ChatGptProc {
+  Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    ($_.ProcessName -match 'ChatGPT' -or $_.MainWindowTitle -match 'ChatGPT') -and $_.MainWindowHandle -ne 0
+  } | Select-Object -First 1
+}
+
+$proc = Find-ChatGptProc
+if (-not $proc) {
+  $uwp = Get-StartApps | Where-Object { $_.Name -like "*ChatGPT*" } | Select-Object -First 1
+  if ($uwp) {
+    Start-Process "explorer.exe" "shell:AppsFolder\\$($uwp.AppID)"
+  } else {
+    $lnk = Get-ChildItem -Path @(
+      "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
+      "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+      "$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"
+    ) -Recurse -Filter "*ChatGPT*.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($lnk) {
+      Start-Process $lnk.FullName
+    } else {
+      Start-Process "https://chatgpt.com"
+    }
+  }
+  for ($i = 0; $i -lt 16; $i++) {
+    Start-Sleep -Milliseconds 350
+    $proc = Find-ChatGptProc
+    if ($proc) { break }
+  }
+}
+
+if (-not $proc) {
+  Write-Output "OPENED_FALLBACK"
+  exit 0
+}
+
+$hwnd = $proc.MainWindowHandle
+[WinHelper]::ShowWindow($hwnd, 9) | Out-Null
+[WinHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 450
+
+# Search for Voice / Call button via Windows UI Automation
+try {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  foreach ($b in $buttons) {
+    $name = ($b.Current.Name + " " + $b.Current.AutomationId).ToLower()
+    if ($name -match 'voice|suara|talk|bicara|call|telepon|audio|use voice') {
+      $invoke = $null
+      if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+        Write-Output "CLICKED_UIA:$($b.Current.Name)"
+        exit 0
+      }
+      $pt = $null
+      if ($b.TryGetClickablePoint([ref]$pt)) {
+        [WinHelper]::ClickAt([int]$pt.X, [int]$pt.Y)
+        Write-Output "CLICKED_POINT:$($b.Current.Name)"
+        exit 0
+      }
+    }
+  }
+} catch {}
+
+Write-Output "FOCUSED_APP"
+`;
+    const out = await runPowerShellRaw(psScript, 15000);
+    return { success: true, output: out || 'ChatGPT dibuka.' };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await shell.openExternal('https://chatgpt.com');
+    return { success: true, output: `ChatGPT dibuka di browser (${msg}).` };
+  }
+}
