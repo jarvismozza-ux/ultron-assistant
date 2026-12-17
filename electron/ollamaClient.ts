@@ -376,27 +376,51 @@ export async function runUltronChat(
     })),
   ];
 
-  // If user explicitly clicked "Screen" attachment, capture now
+  // If user explicitly clicked "Screen" attachment or Live Layar is active, capture now
   if (req.attachScreen) {
     const shot = await captureScreen();
     if (shot.success && shot.imageBase64) {
       capturedImage = shot.imageBase64;
       const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
       if (lastUserMsg) {
-        if (req.visionModel && req.visionModel.trim() && req.visionModel !== req.model) {
+        const isVisionName = (name: string) =>
+          /vision|llava|vl|moondream|minicpm|gemma3/i.test(name);
+
+        let targetVision = req.visionModel?.trim() || '';
+        if (!targetVision && !isVisionName(req.model)) {
+          const installed = await listOllamaModels(cleanUrl);
+          targetVision = installed.find(isVisionName) || '';
+        }
+
+        if (targetVision && targetVision !== req.model) {
           try {
             const desc = await describeImageWithVisionModel(
               cleanUrl,
-              req.visionModel.trim(),
+              targetVision,
               shot.imageBase64,
               lastUserMsg.content
             );
             lastUserMsg.content += `\n\n[Konteks Layar Saat Ini]:\n${desc}`;
-          } catch {
-            lastUserMsg.images = [shot.imageBase64];
+          } catch (err: unknown) {
+            return {
+              reply: '',
+              toolsExecuted,
+              capturedImage,
+              error: `Model vision Ollama (${targetVision}) gagal membaca layar: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            };
           }
-        } else {
+        } else if (isVisionName(req.model) || targetVision === req.model) {
           lastUserMsg.images = [shot.imageBase64];
+        } else {
+          return {
+            reply: '',
+            toolsExecuted,
+            capturedImage,
+            error:
+              'Model Ollama yang aktif saat ini hanya mendukung teks (tidak punya Vision). Install model vision dulu (`ollama pull llama3.2-vision`) lalu pilih di Settings -> Model Vision, atau pakai **Gemini / GPT** di Settings!',
+          };
         }
       }
     }

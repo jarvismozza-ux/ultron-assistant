@@ -75,17 +75,21 @@ export function App() {
     if (status.online) {
       const list = await window.ultron.listModels(settings.baseUrl);
       setModels(list);
-      if (list.length > 0 && !list.includes(settings.model)) {
+      if (list.length > 0) {
+        const isVision = (m: string) => /vision|llava|vl|moondream|minicpm|gemma3/i.test(m);
         const preferredChat =
-          list.find((m) => !m.toLowerCase().includes('vision') && !m.toLowerCase().includes('llava')) ||
-          list[0];
-        const preferredVision =
-          list.find((m) => m.toLowerCase().includes('vision') || m.toLowerCase().includes('llava')) ||
-          '';
-        updateSettings({
-          model: preferredChat,
-          ...(preferredVision && !settings.visionModel ? { visionModel: preferredVision } : {}),
-        });
+          list.find((m) => !isVision(m)) || list[0];
+        const preferredVision = list.find(isVision) || '';
+        const patch: Partial<UltronSettings> = {};
+        if (!list.includes(settings.model)) {
+          patch.model = preferredChat;
+        }
+        if (!settings.visionModel && preferredVision) {
+          patch.visionModel = preferredVision;
+        }
+        if (Object.keys(patch).length > 0) {
+          updateSettings(patch);
+        }
       }
     }
   }, [settings.baseUrl, settings.model, settings.visionModel, updateSettings]);
