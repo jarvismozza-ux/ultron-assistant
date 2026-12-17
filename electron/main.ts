@@ -12,6 +12,7 @@ import {
 } from 'electron';
 import { captureScreen, getSystemStats } from './pcControl';
 import { abortActiveChat, checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
+import { listGeminiModels } from './cloudClients';
 import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
 import type { UltronChatRequest } from './preload';
 
@@ -187,6 +188,10 @@ ipcMain.handle('ollama:check', async (_event, baseUrl: string) => {
 
 ipcMain.handle('ollama:models', async (_event, baseUrl: string) => {
   return listOllamaModels(baseUrl);
+});
+
+ipcMain.handle('gemini:models', async (_event, apiKey: string) => {
+  return listGeminiModels(apiKey);
 });
 
 ipcMain.handle('ollama:chat', async (event, req: UltronChatRequest) => {

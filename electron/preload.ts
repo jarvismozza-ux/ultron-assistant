@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('ultron', {
 
   checkOllama: (baseUrl: string) => ipcRenderer.invoke('ollama:check', baseUrl),
   listModels: (baseUrl: string) => ipcRenderer.invoke('ollama:models', baseUrl),
+  listGeminiModels: (apiKey: string) => ipcRenderer.invoke('gemini:models', apiKey),
   chat: (req: UltronChatRequest): Promise<UltronChatResponse> =>
     ipcRenderer.invoke('ollama:chat', req),
   abortChat: () => ipcRenderer.invoke('ollama:abort'),

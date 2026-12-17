@@ -382,7 +382,7 @@ export async function runGeminiChat(
     },
   ];
 
-  const modelName = req.model || 'gemini-2.5-flash';
+  const modelName = req.model || 'gemini-3.5-flash-lite';
   const maxSteps = 5;
 
   for (let step = 0; step < maxSteps; step++) {
@@ -530,4 +530,28 @@ export async function runGeminiChat(
   }
 
   return { reply: 'Perintah telah dijalankan.', toolsExecuted, capturedImage };
+}
+
+export async function listGeminiModels(apiKey: string): Promise<string[]> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return [];
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name: string; supportedGenerationMethods?: string[] }>;
+    };
+    return (data.models || [])
+      .filter(
+        (m) =>
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          !/embedding|imagen|veo|tts|lyria|aqa/i.test(m.name)
+      )
+      .map((m) => m.name.replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
 }

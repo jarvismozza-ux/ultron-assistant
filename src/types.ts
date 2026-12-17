@@ -38,6 +38,7 @@ export interface UltronBridge {
   quitApp: () => Promise<void>;
   checkOllama: (baseUrl: string) => Promise<{ online: boolean; error?: string }>;
   listModels: (baseUrl: string) => Promise<string[]>;
+  listGeminiModels: (apiKey: string) => Promise<string[]>;
   chat: (req: {
     provider?: AiProvider;
     baseUrl: string;

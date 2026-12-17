@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS: UltronSettings = {
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.5-flash-lite',
   enablePcControl: true,
   alwaysOnTop: true,
   ttsEnabled: true,
@@ -34,6 +34,7 @@ export function App() {
   const [settings, setSettings] = useState<UltronSettings>(loadSettings);
   const [ollamaOnline, setOllamaOnline] = useState(false);
   const [models, setModels] = useState<string[]>([]);
+  const [geminiModels, setGeminiModels] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -93,6 +94,23 @@ export function App() {
       }
     }
   }, [settings.baseUrl, settings.model, settings.visionModel, updateSettings]);
+
+  const refreshGeminiModels = useCallback(async () => {
+    if (!window.ultron || !settings.geminiApiKey.trim()) return;
+    const list = await window.ultron.listGeminiModels(settings.geminiApiKey);
+    if (list.length > 0) {
+      setGeminiModels(list);
+      if (!list.includes(settings.geminiModel)) {
+        const preferred =
+          list.find((m) => m.includes('flash') && !m.includes('image')) || list[0];
+        updateSettings({ geminiModel: preferred });
+      }
+    }
+  }, [settings.geminiApiKey, settings.geminiModel, updateSettings]);
+
+  useEffect(() => {
+    refreshGeminiModels();
+  }, [refreshGeminiModels]);
 
   useEffect(() => {
     refreshOllama();
@@ -281,6 +299,7 @@ export function App() {
       settings={settings}
       ollamaOnline={ollamaOnline}
       models={models}
+      geminiModels={geminiModels}
       isThinking={isThinking}
       streamingText={streamingText}
       liveToolEvents={liveToolEvents}
@@ -295,6 +314,7 @@ export function App() {
       onToggleLiveScreen={() => setLiveScreen((v) => !v)}
       onUpdateSettings={updateSettings}
       onRefreshModels={refreshOllama}
+      onRefreshGeminiModels={refreshGeminiModels}
       onSendMessage={handleSendMessage}
       onAbortChat={handleAbortChat}
       onToggleVoice={handleToggleVoice}

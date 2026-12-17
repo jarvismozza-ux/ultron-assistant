@@ -26,6 +26,7 @@ interface HudPanelProps {
   settings: UltronSettings;
   ollamaOnline: boolean;
   models: string[];
+  geminiModels: string[];
   isThinking: boolean;
   streamingText: string;
   liveToolEvents: ToolEvent[];
@@ -40,6 +41,7 @@ interface HudPanelProps {
   onToggleLiveScreen: () => void;
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
   onRefreshModels: () => void;
+  onRefreshGeminiModels: () => void;
   onSendMessage: (text: string, forceAttachScreen?: boolean) => void;
   onAbortChat: () => void;
   onToggleVoice: () => void;
@@ -54,6 +56,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   settings,
   ollamaOnline,
   models,
+  geminiModels,
   isThinking,
   streamingText,
   liveToolEvents,
@@ -68,6 +71,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   onToggleLiveScreen,
   onUpdateSettings,
   onRefreshModels,
+  onRefreshGeminiModels,
   onSendMessage,
   onAbortChat,
   onToggleVoice,
@@ -325,16 +329,26 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             )}
 
             {settings.provider === 'gemini' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
                 <div>
                   <label className="text-[10px] text-zinc-400 block mb-1">Gemini API Key</label>
-                  <input
-                    type="password"
-                    value={settings.geminiApiKey}
-                    onChange={(e) => onUpdateSettings({ geminiApiKey: e.target.value })}
-                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
-                    placeholder="AIza..."
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="password"
+                      value={settings.geminiApiKey}
+                      onChange={(e) => onUpdateSettings({ geminiApiKey: e.target.value })}
+                      className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
+                      placeholder="AIza..."
+                    />
+                    <button
+                      type="button"
+                      onClick={onRefreshGeminiModels}
+                      title="Ambil daftar model Gemini aktif dari API"
+                      className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="text-[10px] text-zinc-400 block mb-1">Model Gemini</label>
@@ -343,9 +357,21 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                     onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
                     className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
                   >
-                    <option value="gemini-2.5-flash">gemini-2.5-flash (Cepat & Vision)</option>
-                    <option value="gemini-2.5-pro">gemini-2.5-pro (Super Pintar)</option>
-                    <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                    {geminiModels.length > 0 ? (
+                      geminiModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Cepat & Vision)</option>
+                        <option value="gemini-3.8-flash">gemini-3.8-flash (Pintar & Vision)</option>
+                        <option value="gemini-4-neon">gemini-4-neon (Cepat Gen-4)</option>
+                        <option value="gemini-4-carbon">gemini-4-carbon (Terkuat Gen-4)</option>
+                        <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>
