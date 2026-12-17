@@ -14,7 +14,7 @@ export interface ChatMessage {
   timestamp: string;
 }
 
-export type AiProvider = 'ollama' | 'openai' | 'gemini';
+export type AiProvider = 'bot' | 'ollama' | 'openai' | 'gemini';
 
 export interface UltronSettings {
   provider: AiProvider;

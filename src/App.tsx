@@ -5,7 +5,7 @@ import { useVoice } from './hooks/useVoice';
 import type { ChatMessage, ToolEvent, UltronSettings } from './types';
 
 const DEFAULT_SETTINGS: UltronSettings = {
-  provider: 'ollama',
+  provider: 'bot',
   baseUrl: 'http://127.0.0.1:11434',
   model: 'qwen2.5:7b',
   visionModel: '',
@@ -276,11 +276,13 @@ export function App() {
 
   if (mode === 'orb') {
     const isProviderReady =
-      settings.provider === 'openai'
-        ? Boolean(settings.openaiApiKey)
-        : settings.provider === 'gemini'
-          ? Boolean(settings.geminiApiKey)
-          : ollamaOnline;
+      settings.provider === 'bot'
+        ? true
+        : settings.provider === 'openai'
+          ? Boolean(settings.openaiApiKey)
+          : settings.provider === 'gemini'
+            ? Boolean(settings.geminiApiKey)
+            : ollamaOnline;
     return (
       <OrbView
         isThinking={isThinking || isTranscribing}

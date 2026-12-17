@@ -13,6 +13,7 @@ import {
   ToolResult,
 } from './pcControl';
 import { runGeminiChat, runOpenAIChat } from './cloudClients';
+import { runSkillBotOnly } from './skills';
 import type { ChatMessagePayload, ToolEvent, UltronChatRequest, UltronChatResponse } from './preload';
 
 const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI pribadi ala Jarvis yang cerdas, karismatik, jenaka, dan sigap di PC Windows milik Bos.
@@ -314,6 +315,17 @@ export async function runUltronChat(
 
   abortActiveChat();
   activeAbortController = new AbortController();
+
+  if (req.provider === 'bot') {
+    const lastUserText =
+      [...req.messages].reverse().find((m) => m.role === 'user')?.content || '';
+    const res = await runSkillBotOnly(lastUserText, onToolEvent, onStreamChunk);
+    activeAbortController = null;
+    return {
+      reply: res.reply,
+      toolsExecuted: res.toolsExecuted,
+    };
+  }
 
   if (req.provider === 'openai') {
     try {

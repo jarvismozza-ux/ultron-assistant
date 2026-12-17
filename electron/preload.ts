@@ -7,7 +7,7 @@ export interface ChatMessagePayload {
 }
 
 export interface UltronChatRequest {
-  provider?: 'ollama' | 'openai' | 'gemini';
+  provider?: 'bot' | 'ollama' | 'openai' | 'gemini';
   baseUrl: string;
   model: string;
   visionModel?: string;

@@ -116,38 +116,44 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               <span className="text-xs font-bold tracking-[0.2em] text-red-100">ULTRON</span>
               <span
                 className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${
-                  settings.provider === 'openai'
-                    ? settings.openaiApiKey
-                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                    : settings.provider === 'gemini'
-                      ? settings.geminiApiKey
-                        ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
-                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                      : ollamaOnline
+                  settings.provider === 'bot'
+                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                    : settings.provider === 'openai'
+                      ? settings.openaiApiKey
                         ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                        : 'bg-red-500/15 text-red-400 border border-red-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : settings.provider === 'gemini'
+                        ? settings.geminiApiKey
+                          ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                          : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                        : ollamaOnline
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-red-500/15 text-red-400 border border-red-500/30'
                 }`}
               >
-                {settings.provider === 'openai'
-                  ? settings.openaiApiKey
-                    ? 'GPT READY'
-                    : 'SET API KEY'
-                  : settings.provider === 'gemini'
-                    ? settings.geminiApiKey
-                      ? 'GEMINI READY'
+                {settings.provider === 'bot'
+                  ? 'BOT READY'
+                  : settings.provider === 'openai'
+                    ? settings.openaiApiKey
+                      ? 'GPT READY'
                       : 'SET API KEY'
-                    : ollamaOnline
-                      ? 'OLLAMA ON'
-                      : 'OFFLINE'}
+                    : settings.provider === 'gemini'
+                      ? settings.geminiApiKey
+                        ? 'GEMINI READY'
+                        : 'SET API KEY'
+                      : ollamaOnline
+                        ? 'OLLAMA ON'
+                        : 'OFFLINE'}
               </span>
             </div>
             <p className="text-[10px] text-zinc-400 truncate max-w-[160px]">
-              {settings.provider === 'openai'
-                ? settings.openaiModel
-                : settings.provider === 'gemini'
-                  ? settings.geminiModel
-                  : settings.model || 'Pilih model Ollama'}
+              {settings.provider === 'bot'
+                ? 'Bot Cepat (Tanpa AI)'
+                : settings.provider === 'openai'
+                  ? settings.openaiModel
+                  : settings.provider === 'gemini'
+                    ? settings.geminiModel
+                    : settings.model || 'Pilih model Ollama'}
             </p>
           </div>
         </div>
@@ -215,19 +221,20 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           </div>
 
           {/* AI Provider Switcher */}
-          <div className="grid grid-cols-3 gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+          <div className="grid grid-cols-4 gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
             {(
               [
-                { id: 'ollama', label: 'Ollama (Lokal)' },
-                { id: 'openai', label: 'OpenAI (GPT)' },
-                { id: 'gemini', label: 'Google Gemini' },
+                { id: 'bot', label: 'Bot Cepat' },
+                { id: 'ollama', label: 'Ollama' },
+                { id: 'openai', label: 'GPT' },
+                { id: 'gemini', label: 'Gemini' },
               ] as const
             ).map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => onUpdateSettings({ provider: p.id })}
-                className={`py-1 px-2 rounded-lg text-[11px] font-medium transition-colors ${
+                className={`py-1 px-1.5 rounded-lg text-[11px] font-medium transition-colors ${
                   settings.provider === p.id
                     ? 'bg-red-600 text-white shadow'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -239,6 +246,17 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-2">
+            {settings.provider === 'bot' && (
+              <div className="p-2.5 rounded-xl bg-zinc-950 border border-emerald-500/25 text-[11px] text-zinc-300 leading-relaxed">
+                <span className="text-emerald-400 font-semibold">Mode Bot Cepat (Tanpa AI):</span>{' '}
+                Instan 0,1 detik, 0 API Key, 0 error AI! Coba:{' '}
+                <span className="text-red-300">"putar lagu..."</span>,{' '}
+                <span className="text-red-300">"cari file..."</span>,{' '}
+                <span className="text-red-300">"telepon ChatGPT"</span>, atau{' '}
+                <span className="text-red-300">"skill"</span>.
+              </div>
+            )}
+
             {settings.provider === 'ollama' && (
               <>
                 <div>
