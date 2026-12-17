@@ -13,25 +13,17 @@ import {
 } from './pcControl';
 import type { ChatMessagePayload, ToolEvent, UltronChatRequest, UltronChatResponse } from './preload';
 
-const SYSTEM_PROMPT = `Kamu adalah ULTRON, asisten AI lokal ala Jarvis yang cerdas, cepat, loyal, dan sedikit witty/futuristik yang berjalan langsung di PC Windows milik pengguna.
-Aturan penting:
-1. Jawablah dalam Bahasa Indonesia yang natural, ringkas, dan jelas (kecuali pengguna berbicara dalam bahasa lain).
-2. Jika pengguna meminta melakukan sesuatu di PC (membuka aplikasi, memutar lagu/musik, mengontrol volume/media, mencari di Google/YouTube, membaca/mengisi clipboard, mengecek status PC, melihat isi layar, atau menjalankan perintah Windows), GUNAKAN tool yang tersedia. Jangan hanya menjawab "saya tidak bisa" kalau tool-nya ada.
-3. Jika pengguna bertanya tentang apa yang ada di layar mereka ("lihat layar", "baca layar", "ini error apa", "baca pencarian ku"), panggil tool \`capture_screen\` jika gambar layar belum dilampirkan.
-4. Setelah menjalankan tool, berikan konfirmasi singkat yang enak dibaca atau didengar lewat suara (hindari markdown yang terlalu panjang jika tidak perlu).`;
+const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI lokal ala Jarvis di PC Windows. Jawab ringkas dalam Bahasa Indonesia. Gunakan tool jika pengguna meminta aksi PC (buka app, putar musik, kontrol media, cari web, PowerShell, clipboard, status PC, lihat layar).`;
 
 const OLLAMA_TOOLS = [
   {
     type: 'function',
     function: {
       name: 'open_app',
-      description:
-        'Membuka aplikasi di Windows (misal: chrome, edge, spotify, notepad, calc, vscode, explorer, cmd, powershell, whatsapp, discord).',
+      description: 'Buka aplikasi Windows (chrome, spotify, notepad, calc, vscode, dll).',
       parameters: {
         type: 'object',
-        properties: {
-          app_name: { type: 'string', description: 'Nama aplikasi yang ingin dibuka' },
-        },
+        properties: { app_name: { type: 'string' } },
         required: ['app_name'],
       },
     },
@@ -40,12 +32,10 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'open_url',
-      description: 'Membuka alamat website/URL tertentu di browser default.',
+      description: 'Buka URL di browser.',
       parameters: {
         type: 'object',
-        properties: {
-          url: { type: 'string', description: 'URL lengkap, contoh: https://github.com' },
-        },
+        properties: { url: { type: 'string' } },
         required: ['url'],
       },
     },
@@ -54,16 +44,12 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'search_web',
-      description: 'Mencari informasi di Google, YouTube, atau Bing lewat browser.',
+      description: 'Cari di Google, YouTube, atau Bing.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Kata kunci pencarian' },
-          engine: {
-            type: 'string',
-            enum: ['google', 'youtube', 'bing'],
-            description: 'Mesin pencari (default: google)',
-          },
+          query: { type: 'string' },
+          engine: { type: 'string', enum: ['google', 'youtube', 'bing'] },
         },
         required: ['query'],
       },
@@ -73,17 +59,12 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'play_music',
-      description:
-        'Memutar lagu atau musik berdasarkan judul/artis di YouTube atau Spotify.',
+      description: 'Putar lagu di YouTube atau Spotify.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Judul lagu dan/atau nama artis' },
-          platform: {
-            type: 'string',
-            enum: ['youtube', 'spotify'],
-            description: 'Platform musik (default: youtube)',
-          },
+          query: { type: 'string' },
+          platform: { type: 'string', enum: ['youtube', 'spotify'] },
         },
         required: ['query'],
       },
@@ -93,8 +74,7 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'media_control',
-      description:
-        'Mengontrol pemutaran media & volume Windows (play/pause, next, previous, volume up/down, mute).',
+      description: 'Kontrol media & volume Windows.',
       parameters: {
         type: 'object',
         properties: {
@@ -111,13 +91,10 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'run_powershell',
-      description:
-        'Menjalankan perintah PowerShell di Windows untuk kontrol sistem PC penuh (cek file, proses, jaringan, dll).',
+      description: 'Jalankan perintah PowerShell Windows.',
       parameters: {
         type: 'object',
-        properties: {
-          command: { type: 'string', description: 'Perintah PowerShell yang akan dijalankan' },
-        },
+        properties: { command: { type: 'string' } },
         required: ['command'],
       },
     },
@@ -126,7 +103,7 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'get_clipboard',
-      description: 'Membaca teks yang sedang tersimpan di clipboard Windows.',
+      description: 'Baca teks clipboard Windows.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -134,12 +111,10 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'set_clipboard',
-      description: 'Menyalin teks ke clipboard Windows.',
+      description: 'Salin teks ke clipboard.',
       parameters: {
         type: 'object',
-        properties: {
-          text: { type: 'string', description: 'Teks yang akan disalin ke clipboard' },
-        },
+        properties: { text: { type: 'string' } },
         required: ['text'],
       },
     },
@@ -148,7 +123,7 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'get_system_stats',
-      description: 'Mengecek status PC: CPU, RAM, OS, uptime, dan daftar jendela aplikasi yang sedang aktif.',
+      description: 'Cek CPU, RAM, OS, dan jendela aktif.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -156,16 +131,10 @@ const OLLAMA_TOOLS = [
     type: 'function',
     function: {
       name: 'capture_screen',
-      description:
-        'Mengambil tangkapan layar (screenshot) PC saat ini untuk membaca dan memahami apa yang sedang tampil di layar pengguna.',
+      description: 'Ambil dan baca isi layar PC saat ini.',
       parameters: {
         type: 'object',
-        properties: {
-          question: {
-            type: 'string',
-            description: 'Apa yang ingin diperiksa atau dibaca dari layar',
-          },
-        },
+        properties: { question: { type: 'string' } },
       },
     },
   },
@@ -358,6 +327,8 @@ export async function runUltronChat(
     const body: Record<string, unknown> = {
       model: req.model,
       stream: false,
+      keep_alive: '15m',
+      options: { num_ctx: 4096 },
       messages,
     };
     if (useTools) {
@@ -368,6 +339,7 @@ export async function runUltronChat(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90000),
     });
 
     if (!res.ok) {
