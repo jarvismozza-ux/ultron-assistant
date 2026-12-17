@@ -64,8 +64,14 @@ export async function runOpenAIChat(
     })),
   ];
 
+  const lastUserRawText =
+    [...req.messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const wantsScreen =
+    req.attachScreen ||
+    /(lihat|baca|cek|pantau|jelaskan|apa ini)\s+(layar|screen|pencarian)/i.test(lastUserRawText);
+
   // Screen Awareness attachment
-  if (req.attachScreen) {
+  if (wantsScreen) {
     const shot = await captureScreen();
     if (shot.success && shot.imageBase64) {
       capturedImage = shot.imageBase64;
@@ -318,7 +324,13 @@ export async function runGeminiChat(
     parts: [{ text: m.content }],
   }));
 
-  if (req.attachScreen) {
+  const lastUserRawGemini =
+    [...req.messages].reverse().find((m) => m.role === 'user')?.content || '';
+  const wantsScreenGemini =
+    req.attachScreen ||
+    /(lihat|baca|cek|pantau|jelaskan|apa ini)\s+(layar|screen|pencarian)/i.test(lastUserRawGemini);
+
+  if (wantsScreenGemini) {
     const shot = await captureScreen();
     if (shot.success && shot.imageBase64) {
       capturedImage = shot.imageBase64;
@@ -334,7 +346,7 @@ export async function runGeminiChat(
   let useTools = req.enablePcControl;
 
   // Instant pre-router
-  if (req.enablePcControl && !req.attachScreen) {
+  if (req.enablePcControl && !wantsScreenGemini) {
     const lastUser = [...contents].reverse().find((c) => c.role === 'user');
     const textPart = lastUser?.parts.find((p): p is { text: string } => 'text' in p);
     if (textPart) {
