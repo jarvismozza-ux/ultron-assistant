@@ -52,6 +52,8 @@ const TYPO_DICTIONARY = [
   'ultron',
   'halo',
   'makasih',
+  'laptop',
+  'komputer',
 ];
 
 const SHORT_TYPOS: Record<string, string> = {
@@ -129,7 +131,7 @@ function pick<T>(items: T[]): T {
 function cleanFiller(text: string): string {
   return text
     .replace(
-      /\b(ultron|bro|bos|cuy|bre|gan|bang|min|eh|hey|oi|woi|kuy|yuk|tolong|coba|dong|dongg|deh|ya|yah|nih|tuh|sih|lah|kek|gitu|plis|please|sekarang|aja|dulu|bentar|saya|aku|ku|mau|pengen|pengin|ingin|buat|untuk|sama|lagi)\b/gi,
+      /\b(ultron|bro|bos|cuy|bre|gan|bang|mas|kak|min|eh|hey|oi|woi|kuy|yuk|tolong|coba|dong|dongg|deh|ya|yah|nih|tuh|sih|lah|mah|kok|kan|kek|gitu|itu|ini|plis|please|sekarang|aja|dulu|bentar|dikit|banget|saya|aku|ku|kamu|mu|mau|pengen|pengin|ingin|butuh|perlu|buat|untuk|sama|lagi|yang|yg|nya)\b/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -154,13 +156,13 @@ const WEB_SHORTCUTS: Record<string, string> = {
 };
 
 export const SKILL_LIST_INFO = [
-  '• Telepon ChatGPT: "telepon ChatGPT" / "call GPT" / "ngobrol sama ChatGPT"',
-  '• Putar lagu: "putar lagu Coldplay", "setel musik di Spotify"',
-  '• Buka aplikasi: "buka Chrome", "buka WhatsApp", "buka CapCut"',
-  '• Cari file PC: "cari file skripsi di file explorer"',
-  '• Cari di web: "cari resep nasi goreng"',
-  '• Kontrol media: "pause", "next lagu", "volume naik", "mute"',
-  '• Info PC & Waktu: "cek status PC", "jam berapa", "baca clipboard"',
+  '• Telepon ChatGPT: "telepon ChatGPT" / "telponin GPT dong"',
+  '• Putar lagu: "puter lagu dong mahalini" / "eh putar lagu cuy"',
+  '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
+  '• Cari file PC: "cariin file skripsi di explorer" / "file laporan di mana ya"',
+  '• Cari di web: "googling resep nasi goreng" / "cari tutorial excel"',
+  '• Kontrol media: "pause", "skip lagu", "suara gedein dikit", "berisik mute"',
+  '• Info PC & Waktu: "ram ku sisa berapa", "tadi copy apa", "jam berapa"',
 ].join('\n');
 
 export function matchLocalSkill(userText: string): SkillMatch | null {
@@ -170,7 +172,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
   if (!lower) return null;
 
   // 1. Help / List Skills
-  if (/^(skill|skills|bantuan|help|bisa apa|menu|daftar perintah|perintah)/i.test(lower)) {
+  if (/\b(skill|skills|bantuan|help|bisa apa|menu|daftar perintah)\b/i.test(lower)) {
     return {
       skillId: 'help',
       toolName: 'list_skills',
@@ -185,105 +187,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 2. Casual Greetings & Small Talk (Varied & Natural!)
-  if (/^(halo|hai|hi|hello|hey|p|oy|woi|ultron|pagi|siang|sore|malam)(\s+(ultron|bro|bos))?[!?.]*$/i.test(lower)) {
-    return {
-      skillId: 'greeting',
-      toolName: 'chat_reply',
-      args: {},
-      run: async () => ({ success: true, output: 'greeting' }),
-      formatReply: () =>
-        pick([
-          'Halo Bos! Ada yang bisa aku bantu sekarang?',
-          'Hadir Bos! Mau buka aplikasi, puter lagu, atau cari file nih?',
-          'Siap komandan! Tinggal sebut aja perintahnya.',
-          'Yo Bos! Sistem ULTRON siaga penuh, mau ngapain kita?',
-        ]),
-    };
-  }
-
-  if (/(apa kabar|gimana kabar|sehat|lagi apa|ngapain)/i.test(lower)) {
-    return {
-      skillId: 'smalltalk',
-      toolName: 'chat_reply',
-      args: {},
-      run: async () => ({ success: true, output: 'smalltalk' }),
-      formatReply: () =>
-        pick([
-          'Aman terkendali Bos! CPU adem, siap nerima perintah kapan aja.',
-          'Lagi standby nungguin perintah seru dari kamu nih Bos!',
-          'Sehat walafiat Bos, nol error hari ini. Kamu butuh apa?',
-        ]),
-    };
-  }
-
-  if (/(makasih|terima kasih|thanks|thank you|thx|mantap|keren|good job|sip)/i.test(lower)) {
-    return {
-      skillId: 'thanks',
-      toolName: 'chat_reply',
-      args: {},
-      run: async () => ({ success: true, output: 'thanks' }),
-      formatReply: () =>
-        pick([
-          'Sama-sama Bos! Senang bisa bantu.',
-          'Siap Bos, tinggal panggil lagi kalau butuh!',
-          'Mantap! Ada lagi yang mau diurus?',
-        ]),
-    };
-  }
-
-  if (/(siapa kamu|kamu siapa|namamu siapa|ultron itu apa)/i.test(lower)) {
-    return {
-      skillId: 'identity',
-      toolName: 'chat_reply',
-      args: {},
-      run: async () => ({ success: true, output: 'identity' }),
-      formatReply: () =>
-        pick([
-          'Aku ULTRON, asisten desktop pribadi kamu Bos. Cepat, sigap, dan tanpa ribet!',
-          'Kenalin, ULTRON! Tugas aku bikin hidup kamu di PC jauh lebih praktis.',
-        ]),
-    };
-  }
-
-  // 3. Time & Date
-  if (/(jam berapa|pukul berapa|waktu sekarang)/i.test(lower)) {
-    const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    return {
-      skillId: 'time',
-      toolName: 'get_time',
-      args: {},
-      run: async () => ({ success: true, output: jam }),
-      formatReply: () =>
-        pick([
-          `Sekarang jam ${jam} Bos.`,
-          `Di jam sistem, sekarang pukul ${jam} Bos.`,
-        ]),
-    };
-  }
-
-  if (/(tanggal berapa|hari apa|hari ini tanggal)/i.test(lower)) {
-    const tgl = new Date().toLocaleDateString('id-ID', {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-    return {
-      skillId: 'date',
-      toolName: 'get_date',
-      args: {},
-      run: async () => ({ success: true, output: tgl }),
-      formatReply: () => `Hari ini ${tgl} Bos.`,
-    };
-  }
-
-  // 4. Call / Voice ChatGPT (Opens ChatGPT app & clicks Voice button)
+  // 2. Call / Voice ChatGPT (any word order!)
   if (
-    /(telepon|telpon|nelpon|call|ngobrol|voice|suara)\s*(sama|ke|dengan|in)?\s*(chat\s*gpt|gpt)/i.test(
+    /\b(chat\s*gpt|chatgpt|gpt)\b/i.test(lower) &&
+    /\b(telepon|telpon|nelpon|telponin|call|ngobrol|voice|suara|panggil|panggilin|curhat|ngomong)\b/i.test(
       lower
-    ) ||
-    /(chat\s*gpt|gpt)\s*(voice|telepon|telpon|call)/i.test(lower)
+    )
   ) {
     return {
       skillId: 'chatgpt_voice',
@@ -305,79 +214,235 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 5. Play Music (YouTube / Spotify) - flexible Indonesian phrasing (with or without title!)
-  const hasStopMusicIntent = /(stop|matikan|berhenti|tutup)\s*(lagu|musik|audio|youtube)/i.test(lower);
-  const musicMatch = !hasStopMusicIntent
-    ? lower.match(
-        /(?:putar|puter|putarin|puterin|setel|stel|mainkan|mainin|play|dengar|dengerin|nyalain)\s*(?:lagu|musik|video|youtube)?\s*(.*)/i
-      )
-    : null;
-  const directSongMatch = !hasStopMusicIntent ? lower.match(/(?:lagu|musik)\s*(.*)/i) : null;
-  if (musicMatch || directSongMatch) {
-    const rawMusicQuery = (musicMatch?.[1] || directSongMatch?.[1] || '').trim();
-    const cleanedQuery = cleanFiller(
-      rawMusicQuery.replace(/\b(di youtube|di spotify|youtube|spotify)\b/gi, '')
-    );
-    const platform = lower.includes('spotify') ? 'spotify' : 'youtube';
-    const finalQuery = cleanedQuery || 'lagu hits indonesia santai';
+  // 3. Stop Background Music / Mute / Volume / Media (checked regardless of word order!)
+  if (
+    /\b(stop|matikan|matiin|berhenti|berhentiin|tutup|udahan|udah)\b/i.test(lower) &&
+    /\b(lagu|musik|audio|suara|nyanyi|youtube)\b/i.test(lower)
+  ) {
     return {
-      skillId: 'music',
-      toolName: 'play_music',
-      args: { query: finalQuery, platform },
-      run: async () => playMusic(finalQuery, platform),
-      formatReply: (res) => {
-        if (!res.success) return `Waduh Bos, gagal muter lagu: ${res.output}`;
-        if (!cleanedQuery) {
-          return pick([
-            'Siap Bos! Aku puterin lagu hits santai dulu ya. Kalau mau request penyanyi atau judul tinggal bilang aja!',
-            'Gas cuy! Lagi muterin musik santai di latar belakang buat nemenin kamu.',
-          ]);
-        }
-        return pick([
-          `Gas Bos! Langsung aku puterin "${cleanedQuery}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}.`,
-          `Siap Bos, "${cleanedQuery}" meluncur di latar belakang!`,
-          `Oke Bos, lagi nyetel "${cleanedQuery}" sekarang!`,
-        ]);
-      },
+      skillId: 'stop_music',
+      toolName: 'stop_background_music',
+      args: {},
+      run: async () => stopBackgroundMusic(),
+      formatReply: (res) =>
+        res.success
+          ? pick(['Oke Bos, musik latarnya udah aku matiin!', 'Siap, musik udah berhenti Bos!'])
+          : 'Lagi gak ada musik latar yang muter Bos.',
     };
   }
 
-  // 6. Open YouTube + optional query
-  const ytOpenMatch = lower.match(/(?:buka|bukain|open)\s+youtube(?:\s+(.+))?/i);
-  if (ytOpenMatch) {
-    const query = cleanFiller((ytOpenMatch[1] || '').replace(/\b(dan putar|putar)\b/gi, ''));
-    if (query) {
+  if (/\b(pause|jeda|lanjutin|lanjut|resume)\b/i.test(lower) && !/\b(download|kerja)\b/i.test(lower)) {
+    return {
+      skillId: 'media',
+      toolName: 'media_control',
+      args: { action: 'play_pause' },
+      run: async () => mediaControl('play_pause'),
+      formatReply: () =>
+        pick(['Siap Bos, play/pause udah diatur!', 'Oke Bos, pemutarannya udah aku toggle!']),
+    };
+  }
+
+  if (/\b(next|selanjutnya|skip|ganti)\b/i.test(lower) && /\b(lagu|musik|track|video)?\b/i.test(lower) && /\b(lagu|musik|track|next|skip)\b/i.test(lower)) {
+    return {
+      skillId: 'media',
+      toolName: 'media_control',
+      args: { action: 'next' },
+      run: async () => mediaControl('next'),
+      formatReply: () =>
+        pick(['Gas ke lagu berikutnya Bos!', 'Skip! Pindah ke track selanjutnya Bos.']),
+    };
+  }
+
+  if (
+    /\b(volume|suara|audio|sound)\b/i.test(lower) &&
+    /\b(besarin|gede|gedein|naik|naikkan|naikin|kencang|kencengin|kencangkan|tambah|kekecilan)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      skillId: 'media',
+      toolName: 'media_control',
+      args: { action: 'volume_up' },
+      run: async () => mediaControl('volume_up'),
+      formatReply: () =>
+        pick(['Volume udah dinaikkin Bos!', 'Siap, suaranya udah lebih kenceng Bos!']),
+    };
+  }
+
+  if (
+    /\b(volume|suara|audio|sound)\b/i.test(lower) &&
+    /\b(kecilin|kecilkan|turun|turunkan|turunin|pelan|pelanin|pelankan|kurangin|kegedean|kekencengan)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      skillId: 'media',
+      toolName: 'media_control',
+      args: { action: 'volume_down' },
+      run: async () => mediaControl('volume_down'),
+      formatReply: () =>
+        pick(['Volume udah dikecilin Bos!', 'Oke Bos, suaranya udah dipelanin.']),
+    };
+  }
+
+  if (/\b(mute|bisukan|bisuin|senyap|berisik)\b/i.test(lower)) {
+    return {
+      skillId: 'media',
+      toolName: 'media_control',
+      args: { action: 'mute' },
+      run: async () => mediaControl('mute'),
+      formatReply: () => pick(['Suara di-mute dulu Bos!', 'Mode senyap aktif Bos!']),
+    };
+  }
+
+  // 4. System Stats & Clipboard (flexible natural Indonesian!)
+  if (
+    (/\b(cek|cekin|status|info|kondisi|sisa|berapa|lemot|panas)\b/i.test(lower) &&
+      /\b(pc|cpu|ram|memori|memory|komputer|laptop|sistem|windows)\b/i.test(lower))
+  ) {
+    return {
+      skillId: 'system_stats',
+      toolName: 'get_system_stats',
+      args: {},
+      run: async () => getSystemStats(),
+      formatReply: (res) => `Ini kondisi PC kamu sekarang Bos:\n${res.output}`,
+    };
+  }
+
+  if (/\b(clipboard|klipbord|copy|kopi|salin)\b/i.test(lower) && /\b(baca|cek|cekin|isi|lihat|liat|liatin|apa)\b/i.test(lower)) {
+    return {
+      skillId: 'clipboard',
+      toolName: 'get_clipboard',
+      args: {},
+      run: async () => getClipboardText(),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 5. Time & Date
+  if (/\b(jam berapa|pukul berapa|waktu sekarang)\b/i.test(lower)) {
+    const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    return {
+      skillId: 'time',
+      toolName: 'get_time',
+      args: {},
+      run: async () => ({ success: true, output: jam }),
+      formatReply: () =>
+        pick([`Sekarang jam ${jam} Bos.`, `Di jam sistem, sekarang pukul ${jam} Bos.`]),
+    };
+  }
+
+  if (/\b(tanggal berapa|hari apa|hari ini tanggal)\b/i.test(lower)) {
+    const tgl = new Date().toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    return {
+      skillId: 'date',
+      toolName: 'get_date',
+      args: {},
+      run: async () => ({ success: true, output: tgl }),
+      formatReply: () => `Hari ini ${tgl} Bos.`,
+    };
+  }
+
+  // 6. Play Music (any word order: "puter lagu dong mahalini", "eh putar lagu cuy", "mahalini dong puter")
+  const hasMusicVerb = /\b(putar|puter|putarin|puterin|setel|stel|setelin|mainkan|mainin|play|dengar|dengerin|nyalain|nyalakan)\b/i.test(
+    lower
+  );
+  const hasMusicNoun = /\b(lagu|musik|lagunya|musiknya|song)\b/i.test(lower);
+  if (hasMusicVerb || hasMusicNoun) {
+    // Make sure it's not "buka aplikasi..."
+    if (!/\b(buka|bukain|open|jalankan)\b/i.test(lower) || hasMusicNoun) {
+      const stripped = cleanFiller(
+        lower
+          .replace(
+            /\b(putar|puter|putarin|puterin|setel|stel|setelin|mainkan|mainin|play|dengar|dengerin|nyalain|nyalakan|lagu|musik|lagunya|musiknya|song|video|di youtube|di spotify|youtube|spotify)\b/gi,
+            ' '
+          )
+      );
+      const platform = lower.includes('spotify') ? 'spotify' : 'youtube';
+      const finalQuery = stripped || 'lagu hits indonesia santai';
       return {
         skillId: 'music',
         toolName: 'play_music',
-        args: { query, platform: 'youtube' },
-        run: async () => playMusic(query, 'youtube'),
+        args: { query: finalQuery, platform },
+        run: async () => playMusic(finalQuery, platform),
+        formatReply: (res) => {
+          if (!res.success) return `Waduh Bos, gagal muter lagu: ${res.output}`;
+          if (!stripped) {
+            return pick([
+              'Siap Bos! Aku puterin lagu hits santai dulu ya. Kalau mau request penyanyi atau judul tinggal bilang aja!',
+              'Gas cuy! Lagi muterin musik santai di latar belakang buat nemenin kamu.',
+            ]);
+          }
+          return pick([
+            `Gas Bos! Langsung aku puterin "${stripped}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}.`,
+            `Siap Bos, "${stripped}" meluncur di latar belakang!`,
+            `Oke Bos, lagi nyetel "${stripped}" sekarang!`,
+          ]);
+        },
+      };
+    }
+  }
+
+  // 7. Search Local Files vs Search Web (any word order!)
+  const isLocalFileIntent =
+    /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?)\b/i.test(
+      lower
+    ) && /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak)\b/i.test(lower);
+
+  if (isLocalFileIntent) {
+    const fileQuery = cleanFiller(
+      lower.replace(
+        /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak|kemarin|tadi|file|folder|dokumen|di file explorer|di explorer|explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|bernama|namanya)\b/gi,
+        ' '
+      )
+    );
+    if (fileQuery) {
+      return {
+        skillId: 'file_search',
+        toolName: 'search_files',
+        args: { query: fileQuery },
+        run: async () => searchLocalFiles(fileQuery, true),
+        formatReply: (res) =>
+          res.success
+            ? `${pick([
+                'Ketemu Bos! File Explorer udah aku arahin ke lokasinya:',
+                'Dapet nih Bos! Ini hasil pencariannya:',
+              ])}\n${res.output}`
+            : res.output,
+      };
+    }
+  }
+
+  if (/\b(cari|cariin|carikan|nyari|search|googling)\b/i.test(lower)) {
+    const webQ = cleanFiller(
+      lower.replace(/\b(cari|cariin|carikan|nyari|search|googling|di google|di youtube|di browser|internet)\b/gi, ' ')
+    );
+    if (webQ) {
+      const engine = lower.includes('youtube') ? 'youtube' : 'google';
+      return {
+        skillId: 'web_search',
+        toolName: 'search_web',
+        args: { query: webQ, engine },
+        run: async () => searchWeb(webQ, engine),
         formatReply: () =>
           pick([
-            `Siap Bos, langsung muterin "${query}" di YouTube!`,
-            `Gas, "${query}" udah kebuka di YouTube Bos!`,
+            `Udah aku cariin "${webQ}" di ${engine}, silakan dicek Bos!`,
+            `Gas, hasil pencarian "${webQ}" udah kebuka di browser Bos!`,
           ]),
       };
     }
-    return {
-      skillId: 'open_web',
-      toolName: 'open_url',
-      args: { url: 'https://www.youtube.com' },
-      run: async () => openUrl('https://www.youtube.com'),
-      formatReply: () =>
-        pick([
-          'Siap Bos, YouTube udah kebuka di browser!',
-          'YouTube meluncur Bos, mau nonton apa nih?',
-        ]),
-    };
   }
 
-  // 7. Open Website or Windows App
-  const openAnyMatch = lower.match(
-    /(?:buka|bukain|open|jalankan|launch|tampilkan)\s+(.+)/i
-  );
-  if (openAnyMatch && openAnyMatch[1]) {
-    const target = cleanFiller(openAnyMatch[1].replace(/\b(aplikasi|app)\b/gi, ''));
+  // 8. Open Website or Windows App (any word order: "wa ku buka dong", "eh bukain chrome cuy")
+  if (/\b(buka|bukain|bukakan|open|jalankan|jalanin|launch|tampilkan|tampilin)\b/i.test(lower)) {
+    const target = cleanFiller(
+      lower.replace(/\b(buka|bukain|bukakan|open|jalankan|jalanin|launch|tampilkan|tampilin|aplikasi|app|web|website)\b/gi, ' ')
+    );
     if (WEB_SHORTCUTS[target]) {
       const url = WEB_SHORTCUTS[target];
       return {
@@ -419,148 +484,63 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
-  // 8. Search Local Files vs Search Web
-  const searchMatch = lower.match(/(?:cari|cariin|carikan|search|googling|temukan|dimana|di mana)\s+(.+)/i);
-  if (searchMatch && searchMatch[1]) {
-    const rawQ = searchMatch[1];
-    const isLocalFileSearch =
-      /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?)\b/i.test(
-        lower
-      );
-    if (isLocalFileSearch) {
-      const fileQuery = cleanFiller(
-        rawQ.replace(
-          /\b(file|folder|dokumen|di file explorer|di explorer|file explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|yg|yang|bernama|namanya)\b/gi,
-          ''
-        )
-      );
-      if (fileQuery) {
-        return {
-          skillId: 'file_search',
-          toolName: 'search_files',
-          args: { query: fileQuery },
-          run: async () => searchLocalFiles(fileQuery, true),
-          formatReply: (res) =>
-            res.success
-              ? `${pick([
-                  'Ketemu Bos! File Explorer udah aku arahin ke lokasinya:',
-                  'Dapet nih Bos! Ini hasil pencariannya:',
-                ])}\n${res.output}`
-              : res.output,
-        };
-      }
-    } else {
-      const webQ = cleanFiller(rawQ.replace(/\b(di google|di youtube)\b/gi, ''));
-      const engine = lower.includes('youtube') ? 'youtube' : 'google';
-      return {
-        skillId: 'web_search',
-        toolName: 'search_web',
-        args: { query: webQ, engine },
-        run: async () => searchWeb(webQ, engine),
-        formatReply: () =>
-          pick([
-            `Udah aku cariin "${webQ}" di ${engine}, silakan dicek Bos!`,
-            `Gas, hasil pencarian "${webQ}" udah kebuka di browser Bos!`,
-          ]),
-      };
-    }
-  }
-
-  // 9. System Stats & Clipboard
-  if (/(cek|status|info|kondisi)\s*(pc|cpu|ram|komputer|laptop|sistem)/i.test(lower)) {
+  // 9. Casual Greetings & Small Talk
+  if (/\b(halo|hai|hi|hello|hey|pagi|siang|sore|malam)\b/i.test(lower)) {
     return {
-      skillId: 'system_stats',
-      toolName: 'get_system_stats',
+      skillId: 'greeting',
+      toolName: 'chat_reply',
       args: {},
-      run: async () => getSystemStats(),
-      formatReply: (res) => `Ini kondisi PC kamu sekarang Bos:\n${res.output}`,
-    };
-  }
-  if (/(baca|cek|isi|lihat)\s+clipboard/i.test(lower)) {
-    return {
-      skillId: 'clipboard',
-      toolName: 'get_clipboard',
-      args: {},
-      run: async () => getClipboardText(),
-      formatReply: (res) => res.output,
+      run: async () => ({ success: true, output: 'greeting' }),
+      formatReply: () =>
+        pick([
+          'Halo Bos! Ada yang bisa aku bantu sekarang?',
+          'Hadir Bos! Mau buka aplikasi, puter lagu, atau cari file nih?',
+          'Siap komandan! Tinggal sebut aja perintahnya.',
+          'Yo Bos! Sistem ULTRON siaga penuh, mau ngapain kita?',
+        ]),
     };
   }
 
-  // 10. Media & Background Music Controls
-  if (/(stop|matikan|berhenti|tutup)\s*(lagu|musik|audio|youtube)/i.test(lower)) {
+  if (/\b(apa kabar|gimana kabar|sehat|lagi apa|ngapain)\b/i.test(lower)) {
     return {
-      skillId: 'stop_music',
-      toolName: 'stop_background_music',
+      skillId: 'smalltalk',
+      toolName: 'chat_reply',
       args: {},
-      run: async () => stopBackgroundMusic(),
-      formatReply: (res) =>
-        res.success
-          ? pick(['Oke Bos, musik latarnya udah aku matiin!', 'Siap, musik udah berhenti Bos!'])
-          : 'Lagi gak ada musik latar yang muter Bos, atau coba aku jeda medianya ya.',
-    };
-  }
-  if (/(pause|jeda|lanjut lagu|play lagu)/i.test(lower)) {
-    return {
-      skillId: 'media',
-      toolName: 'media_control',
-      args: { action: 'play_pause' },
-      run: async () => mediaControl('play_pause'),
+      run: async () => ({ success: true, output: 'smalltalk' }),
       formatReply: () =>
         pick([
-          'Siap Bos, play/pause udah diatur!',
-          'Oke Bos, pemutarannya udah aku toggle!',
+          'Aman terkendali Bos! CPU adem, siap nerima perintah kapan aja.',
+          'Lagi standby nungguin perintah seru dari kamu nih Bos!',
+          'Sehat walafiat Bos, nol error hari ini. Kamu butuh apa?',
         ]),
     };
   }
-  if (/(lagu selanjutnya|next lagu|next track|ganti lagu|skip lagu)/i.test(lower)) {
+
+  if (/\b(makasih|terima kasih|thanks|thank you|thx|mantap|keren|good job)\b/i.test(lower)) {
     return {
-      skillId: 'media',
-      toolName: 'media_control',
-      args: { action: 'next' },
-      run: async () => mediaControl('next'),
+      skillId: 'thanks',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'thanks' }),
       formatReply: () =>
         pick([
-          'Gas ke lagu berikutnya Bos!',
-          'Skip! Pindah ke track selanjutnya Bos.',
+          'Sama-sama Bos! Senang bisa bantu.',
+          'Siap Bos, tinggal panggil lagi kalau butuh!',
+          'Mantap! Ada lagi yang mau diurus?',
         ]),
     };
   }
-  if (/(besarin|naikkan|naikin|kencangkan|tambah)\s+(suara|volume)/i.test(lower)) {
+
+  if (/\b(siapa kamu|kamu siapa|namamu siapa|ultron itu apa)\b/i.test(lower)) {
     return {
-      skillId: 'media',
-      toolName: 'media_control',
-      args: { action: 'volume_up' },
-      run: async () => mediaControl('volume_up'),
+      skillId: 'identity',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'identity' }),
       formatReply: () =>
         pick([
-          'Volume udah dinaikkin Bos!',
-          'Siap, suaranya udah lebih kenceng Bos!',
-        ]),
-    };
-  }
-  if (/(kecilin|kecilkan|turunkan|turunin|pelankan)\s+(suara|volume)/i.test(lower)) {
-    return {
-      skillId: 'media',
-      toolName: 'media_control',
-      args: { action: 'volume_down' },
-      run: async () => mediaControl('volume_down'),
-      formatReply: () =>
-        pick([
-          'Volume udah dikecilin Bos!',
-          'Oke Bos, suaranya udah dipelanin.',
-        ]),
-    };
-  }
-  if (/(mute|bisukan|matikan suara|senyapkan)/i.test(lower)) {
-    return {
-      skillId: 'media',
-      toolName: 'media_control',
-      args: { action: 'mute' },
-      run: async () => mediaControl('mute'),
-      formatReply: () =>
-        pick([
-          'Suara di-mute dulu Bos!',
-          'Mode senyap aktif Bos!',
+          'Aku ULTRON, asisten desktop pribadi kamu Bos. Cepat, sigap, dan tanpa ribet!',
+          'Kenalin, ULTRON! Tugas aku bikin hidup kamu di PC jauh lebih praktis.',
         ]),
     };
   }
@@ -576,7 +556,7 @@ export async function runSkillBotOnly(
   const matched = matchLocalSkill(userText);
   if (!matched) {
     const reply = pick([
-      `Hmm aku belum nangkap perintah "${userText}" Bos. Coba sebut kayak "putar lagu...", "buka Chrome", "cari file...", atau "telepon ChatGPT"!`,
+      `Hmm aku belum nangkap perintah "${userText}" Bos. Coba sebut kayak "putar lagu...", "bukain Chrome", "cari file...", atau "telepon ChatGPT"!`,
       `Skill untuk "${userText}" belum ada nih Bos. Ketik "skill" buat lihat apa aja yang udah bisa aku kerjain!`,
     ]);
     onStreamChunk?.(reply);
@@ -584,7 +564,10 @@ export async function runSkillBotOnly(
   }
 
   const res = await matched.run();
-  const isPureChat = matched.toolName === 'chat_reply' || matched.toolName === 'get_time' || matched.toolName === 'get_date';
+  const isPureChat =
+    matched.toolName === 'chat_reply' ||
+    matched.toolName === 'get_time' ||
+    matched.toolName === 'get_date';
   const event: ToolEvent = {
     name: matched.toolName,
     args: matched.args,
