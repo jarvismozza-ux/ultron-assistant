@@ -1,0 +1,57 @@
+export interface ToolEvent {
+  name: string;
+  args: Record<string, unknown>;
+  output: string;
+  success: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  tools?: ToolEvent[];
+  imagePreview?: string;
+  timestamp: string;
+}
+
+export interface UltronSettings {
+  baseUrl: string;
+  model: string;
+  visionModel: string;
+  enablePcControl: boolean;
+  alwaysOnTop: boolean;
+  ttsEnabled: boolean;
+  voiceLang: 'id-ID' | 'en-US';
+}
+
+export interface UltronBridge {
+  setMode: (mode: 'orb' | 'hud') => Promise<boolean>;
+  setAlwaysOnTop: (flag: boolean) => Promise<boolean>;
+  hideWindow: () => Promise<boolean>;
+  quitApp: () => Promise<void>;
+  checkOllama: (baseUrl: string) => Promise<{ online: boolean; error?: string }>;
+  listModels: (baseUrl: string) => Promise<string[]>;
+  chat: (req: {
+    baseUrl: string;
+    model: string;
+    visionModel?: string;
+    messages: Array<{ role: 'user' | 'assistant'; content: string; images?: string[] }>;
+    enablePcControl: boolean;
+    attachScreen?: boolean;
+  }) => Promise<{
+    reply: string;
+    toolsExecuted: ToolEvent[];
+    capturedImage?: string;
+    error?: string;
+  }>;
+  captureScreen: () => Promise<{ success: boolean; output: string; imageBase64?: string }>;
+  getSystemStats: () => Promise<{ success: boolean; output: string }>;
+  onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
+  onGlobalShortcut: (cb: () => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    ultron?: UltronBridge;
+  }
+}

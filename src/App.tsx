@@ -1,0 +1,251 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { HudPanel } from './components/HudPanel';
+import { OrbView } from './components/OrbView';
+import { useVoice } from './hooks/useVoice';
+import type { ChatMessage, ToolEvent, UltronSettings } from './types';
+
+const DEFAULT_SETTINGS: UltronSettings = {
+  baseUrl: 'http://127.0.0.1:11434',
+  model: 'qwen2.5:7b',
+  visionModel: '',
+  enablePcControl: true,
+  alwaysOnTop: true,
+  ttsEnabled: true,
+  voiceLang: 'id-ID',
+};
+
+function loadSettings(): UltronSettings {
+  try {
+    const raw = localStorage.getItem('ultron_settings');
+    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    // ignore
+  }
+  return DEFAULT_SETTINGS;
+}
+
+export function App() {
+  const [mode, setMode] = useState<'orb' | 'hud'>('orb');
+  const [settings, setSettings] = useState<UltronSettings>(loadSettings);
+  const [ollamaOnline, setOllamaOnline] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isThinking, setIsThinking] = useState(false);
+  const [liveToolEvents, setLiveToolEvents] = useState<ToolEvent[]>([]);
+  const [attachScreen, setAttachScreen] = useState(false);
+
+  const {
+    isListening,
+    isSpeaking,
+    interimTranscript,
+    voiceError,
+    startListening,
+    stopListening,
+    speak,
+    stopSpeaking,
+  } = useVoice(settings.voiceLang, settings.ttsEnabled);
+
+  const updateSettings = useCallback((patch: Partial<UltronSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem('ultron_settings', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      if (patch.alwaysOnTop !== undefined) {
+        window.ultron?.setAlwaysOnTop(patch.alwaysOnTop);
+      }
+      return next;
+    });
+  }, []);
+
+  const refreshOllama = useCallback(async () => {
+    if (!window.ultron) return;
+    const status = await window.ultron.checkOllama(settings.baseUrl);
+    setOllamaOnline(status.online);
+    if (status.online) {
+      const list = await window.ultron.listModels(settings.baseUrl);
+      setModels(list);
+      if (list.length > 0 && !list.includes(settings.model)) {
+        updateSettings({ model: list[0] });
+      }
+    }
+  }, [settings.baseUrl, settings.model, updateSettings]);
+
+  useEffect(() => {
+    refreshOllama();
+    const timer = setInterval(refreshOllama, 15000);
+    return () => clearInterval(timer);
+  }, [refreshOllama]);
+
+  const switchMode = useCallback(async (nextMode: 'orb' | 'hud') => {
+    setMode(nextMode);
+    await window.ultron?.setMode(nextMode);
+  }, []);
+
+  useEffect(() => {
+    const unsubTool = window.ultron?.onToolEvent((evt) => {
+      setLiveToolEvents((prev) => [...prev, evt]);
+    });
+    const unsubShortcut = window.ultron?.onGlobalShortcut(() => {
+      setMode((prev) => {
+        const next = prev === 'orb' ? 'hud' : 'orb';
+        window.ultron?.setMode(next);
+        return next;
+      });
+    });
+    return () => {
+      unsubTool?.();
+      unsubShortcut?.();
+    };
+  }, []);
+
+  const handleSendMessage = useCallback(
+    async (text: string, forceAttachScreen = false) => {
+      if (!text.trim() || isThinking) return;
+
+      const shouldAttachScreen = forceAttachScreen || attachScreen;
+      setAttachScreen(false);
+      setLiveToolEvents([]);
+
+      const userMsg: ChatMessage = {
+        id: `${Date.now()}-user`,
+        role: 'user',
+        content: text,
+        timestamp: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      };
+
+      const nextHistory = [...messages, userMsg];
+      setMessages(nextHistory);
+      setIsThinking(true);
+
+      if (!window.ultron) {
+        setTimeout(() => {
+          const fallbackReply =
+            'Mode preview browser aktif. Jalankan melalui Electron (`npm run dev`) di Windows untuk akses penuh Ollama, kontrol PC, dan baca layar.';
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-bot`,
+              role: 'assistant',
+              content: fallbackReply,
+              timestamp: new Date().toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            },
+          ]);
+          setIsThinking(false);
+        }, 400);
+        return;
+      }
+
+      try {
+        const response = await window.ultron.chat({
+          baseUrl: settings.baseUrl,
+          model: settings.model,
+          visionModel: settings.visionModel,
+          enablePcControl: settings.enablePcControl,
+          attachScreen: shouldAttachScreen,
+          messages: nextHistory.slice(-12).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+        });
+
+        const replyText = response.error ? `⚠️ ${response.error}` : response.reply;
+        const assistantMsg: ChatMessage = {
+          id: `${Date.now()}-bot`,
+          role: 'assistant',
+          content: replyText,
+          tools: response.toolsExecuted,
+          imagePreview: response.capturedImage,
+          timestamp: new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+
+        setMessages((prev) => [...prev, assistantMsg]);
+        if (!response.error) {
+          speak(replyText);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-err`,
+            role: 'assistant',
+            content: `⚠️ Gagal menghubungi ULTRON core: ${msg}`,
+            timestamp: new Date().toLocaleTimeString('id-ID', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          },
+        ]);
+      } finally {
+        setIsThinking(false);
+        setLiveToolEvents([]);
+      }
+    },
+    [attachScreen, isThinking, messages, settings, speak]
+  );
+
+  const handleToggleVoice = useCallback(() => {
+    if (isListening) {
+      stopListening();
+    } else {
+      startListening((transcript) => {
+        if (mode === 'orb') {
+          switchMode('hud');
+        }
+        handleSendMessage(transcript);
+      });
+    }
+  }, [handleSendMessage, isListening, mode, startListening, stopListening, switchMode]);
+
+  if (mode === 'orb') {
+    return (
+      <OrbView
+        isThinking={isThinking}
+        isListening={isListening}
+        isSpeaking={isSpeaking}
+        ollamaOnline={ollamaOnline}
+        onExpand={() => switchMode('hud')}
+        onQuickVoice={handleToggleVoice}
+      />
+    );
+  }
+
+  return (
+    <HudPanel
+      messages={messages}
+      settings={settings}
+      ollamaOnline={ollamaOnline}
+      models={models}
+      isThinking={isThinking}
+      liveToolEvents={liveToolEvents}
+      isListening={isListening}
+      isSpeaking={isSpeaking}
+      interimTranscript={interimTranscript}
+      voiceError={voiceError}
+      attachScreen={attachScreen}
+      onToggleAttachScreen={() => setAttachScreen((v) => !v)}
+      onUpdateSettings={updateSettings}
+      onRefreshModels={refreshOllama}
+      onSendMessage={handleSendMessage}
+      onToggleVoice={handleToggleVoice}
+      onStopSpeaking={stopSpeaking}
+      onCollapseToOrb={() => switchMode('orb')}
+      onHideWindow={() => window.ultron?.hideWindow()}
+      onClearChat={() => setMessages([])}
+    />
+  );
+}
+
+export default App;
