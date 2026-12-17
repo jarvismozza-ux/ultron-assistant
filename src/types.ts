@@ -14,10 +14,17 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export type AiProvider = 'ollama' | 'openai' | 'gemini';
+
 export interface UltronSettings {
+  provider: AiProvider;
   baseUrl: string;
   model: string;
   visionModel: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  geminiApiKey: string;
+  geminiModel: string;
   enablePcControl: boolean;
   alwaysOnTop: boolean;
   ttsEnabled: boolean;
@@ -32,9 +39,11 @@ export interface UltronBridge {
   checkOllama: (baseUrl: string) => Promise<{ online: boolean; error?: string }>;
   listModels: (baseUrl: string) => Promise<string[]>;
   chat: (req: {
+    provider?: AiProvider;
     baseUrl: string;
     model: string;
     visionModel?: string;
+    apiKey?: string;
     messages: Array<{ role: 'user' | 'assistant'; content: string; images?: string[] }>;
     enablePcControl: boolean;
     attachScreen?: boolean;

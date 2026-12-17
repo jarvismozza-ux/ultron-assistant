@@ -7,9 +7,11 @@ export interface ChatMessagePayload {
 }
 
 export interface UltronChatRequest {
+  provider?: 'ollama' | 'openai' | 'gemini';
   baseUrl: string;
   model: string;
   visionModel?: string;
+  apiKey?: string;
   messages: ChatMessagePayload[];
   enablePcControl: boolean;
   attachScreen?: boolean;

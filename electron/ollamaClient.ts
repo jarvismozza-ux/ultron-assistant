@@ -11,6 +11,7 @@ import {
   setClipboardText,
   ToolResult,
 } from './pcControl';
+import { runGeminiChat, runOpenAIChat } from './cloudClients';
 import type { ChatMessagePayload, ToolEvent, UltronChatRequest, UltronChatResponse } from './preload';
 
 const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI pribadi ala Jarvis yang cerdas, karismatik, jenaka, dan sigap di PC Windows milik Bos.
@@ -298,6 +299,58 @@ export async function runUltronChat(
 
   abortActiveChat();
   activeAbortController = new AbortController();
+
+  if (req.provider === 'openai') {
+    try {
+      return await runOpenAIChat(
+        req,
+        SYSTEM_PROMPT,
+        OLLAMA_TOOLS,
+        executeTool,
+        tryIntentFallback,
+        activeAbortController.signal,
+        onToolEvent,
+        onStreamChunk
+      );
+    } catch (err: unknown) {
+      return {
+        reply: '',
+        toolsExecuted: [],
+        error:
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Permintaan dibatalkan.'
+            : `Gagal menghubungi OpenAI: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    } finally {
+      activeAbortController = null;
+    }
+  }
+
+  if (req.provider === 'gemini') {
+    try {
+      return await runGeminiChat(
+        req,
+        SYSTEM_PROMPT,
+        OLLAMA_TOOLS,
+        executeTool,
+        tryIntentFallback,
+        activeAbortController.signal,
+        onToolEvent,
+        onStreamChunk
+      );
+    } catch (err: unknown) {
+      return {
+        reply: '',
+        toolsExecuted: [],
+        error:
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Permintaan dibatalkan.'
+            : `Gagal menghubungi Gemini: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    } finally {
+      activeAbortController = null;
+    }
+  }
 
   const messages: OllamaApiMessage[] = [
     { role: 'system', content: SYSTEM_PROMPT },

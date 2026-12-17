@@ -5,9 +5,14 @@ import { useVoice } from './hooks/useVoice';
 import type { ChatMessage, ToolEvent, UltronSettings } from './types';
 
 const DEFAULT_SETTINGS: UltronSettings = {
+  provider: 'ollama',
   baseUrl: 'http://127.0.0.1:11434',
   model: 'qwen2.5:7b',
   visionModel: '',
+  openaiApiKey: '',
+  openaiModel: 'gpt-4o-mini',
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
   enablePcControl: true,
   alwaysOnTop: true,
   ttsEnabled: true,
@@ -160,10 +165,25 @@ export function App() {
       }
 
       try {
+        const activeModel =
+          settings.provider === 'openai'
+            ? settings.openaiModel
+            : settings.provider === 'gemini'
+              ? settings.geminiModel
+              : settings.model;
+        const activeApiKey =
+          settings.provider === 'openai'
+            ? settings.openaiApiKey
+            : settings.provider === 'gemini'
+              ? settings.geminiApiKey
+              : undefined;
+
         const response = await window.ultron.chat({
+          provider: settings.provider,
           baseUrl: settings.baseUrl,
-          model: settings.model,
+          model: activeModel,
           visionModel: settings.visionModel,
+          apiKey: activeApiKey,
           enablePcControl: settings.enablePcControl,
           attachScreen: shouldAttachScreen,
           messages: nextHistory.slice(-12).map((m) => ({
@@ -232,12 +252,18 @@ export function App() {
   }, [handleSendMessage, isListening, mode, startListening, stopListening, switchMode]);
 
   if (mode === 'orb') {
+    const isProviderReady =
+      settings.provider === 'openai'
+        ? Boolean(settings.openaiApiKey)
+        : settings.provider === 'gemini'
+          ? Boolean(settings.geminiApiKey)
+          : ollamaOnline;
     return (
       <OrbView
         isThinking={isThinking || isTranscribing}
         isListening={isListening}
         isSpeaking={isSpeaking}
-        ollamaOnline={ollamaOnline}
+        ollamaOnline={isProviderReady}
         onExpand={() => switchMode('hud')}
         onQuickVoice={handleToggleVoice}
       />

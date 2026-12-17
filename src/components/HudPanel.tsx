@@ -108,16 +108,38 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               <span className="text-xs font-bold tracking-[0.2em] text-red-100">ULTRON</span>
               <span
                 className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${
-                  ollamaOnline
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                    : 'bg-red-500/15 text-red-400 border border-red-500/30'
+                  settings.provider === 'openai'
+                    ? settings.openaiApiKey
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    : settings.provider === 'gemini'
+                      ? settings.geminiApiKey
+                        ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : ollamaOnline
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : 'bg-red-500/15 text-red-400 border border-red-500/30'
                 }`}
               >
-                {ollamaOnline ? 'OLLAMA ON' : 'OFFLINE'}
+                {settings.provider === 'openai'
+                  ? settings.openaiApiKey
+                    ? 'GPT READY'
+                    : 'SET API KEY'
+                  : settings.provider === 'gemini'
+                    ? settings.geminiApiKey
+                      ? 'GEMINI READY'
+                      : 'SET API KEY'
+                    : ollamaOnline
+                      ? 'OLLAMA ON'
+                      : 'OFFLINE'}
               </span>
             </div>
             <p className="text-[10px] text-zinc-400 truncate max-w-[160px]">
-              {settings.model || 'Pilih model Ollama'}
+              {settings.provider === 'openai'
+                ? settings.openaiModel
+                : settings.provider === 'gemini'
+                  ? settings.geminiModel
+                  : settings.model || 'Pilih model Ollama'}
             </p>
           </div>
         </div>
@@ -175,7 +197,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       {showSettings && (
         <div className="p-3 bg-zinc-900/95 border-b border-red-500/20 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-red-300">Konfigurasi AI Lokal & Kontrol</span>
+            <span className="font-semibold text-red-300">Konfigurasi Otak AI & Kontrol</span>
             <button
               onClick={onClearChat}
               className="text-[10px] text-zinc-400 hover:text-red-400 underline"
@@ -184,63 +206,146 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-2">
-            <div>
-              <label className="text-[10px] text-zinc-400 block mb-1">Ollama URL</label>
-              <div className="flex gap-1.5">
-                <input
-                  value={settings.baseUrl}
-                  onChange={(e) => onUpdateSettings({ baseUrl: e.target.value })}
-                  className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
-                  placeholder="http://127.0.0.1:11434"
-                />
-                <button
-                  onClick={onRefreshModels}
-                  title="Refresh daftar model Ollama"
-                  className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+          {/* AI Provider Switcher */}
+          <div className="grid grid-cols-3 gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+            {(
+              [
+                { id: 'ollama', label: 'Ollama (Lokal)' },
+                { id: 'openai', label: 'OpenAI (GPT)' },
+                { id: 'gemini', label: 'Google Gemini' },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onUpdateSettings({ provider: p.id })}
+                className={`py-1 px-2 rounded-lg text-[11px] font-medium transition-colors ${
+                  settings.provider === p.id
+                    ? 'bg-red-600 text-white shadow'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[10px] text-zinc-400 block mb-1">Model Utama (Otak)</label>
-                <select
-                  value={settings.model}
-                  onChange={(e) => onUpdateSettings({ model: e.target.value })}
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                >
-                  {models.length === 0 ? (
-                    <option value={settings.model}>{settings.model || 'qwen2.5:7b'}</option>
-                  ) : (
-                    models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))
-                  )}
-                </select>
+          <div className="grid grid-cols-1 gap-2">
+            {settings.provider === 'ollama' && (
+              <>
+                <div>
+                  <label className="text-[10px] text-zinc-400 block mb-1">Ollama URL</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      value={settings.baseUrl}
+                      onChange={(e) => onUpdateSettings({ baseUrl: e.target.value })}
+                      className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
+                      placeholder="http://127.0.0.1:11434"
+                    />
+                    <button
+                      onClick={onRefreshModels}
+                      title="Refresh daftar model Ollama"
+                      className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] text-zinc-400 block mb-1">Model Utama</label>
+                    <select
+                      value={settings.model}
+                      onChange={(e) => onUpdateSettings({ model: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
+                    >
+                      {models.length === 0 ? (
+                        <option value={settings.model}>{settings.model || 'qwen2.5:7b'}</option>
+                      ) : (
+                        models.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-zinc-400 block mb-1">
+                      Model Vision (Layar)
+                    </label>
+                    <select
+                      value={settings.visionModel}
+                      onChange={(e) => onUpdateSettings({ visionModel: e.target.value })}
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
+                    >
+                      <option value="">Sama dengan model utama</option>
+                      {models.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {settings.provider === 'openai' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-zinc-400 block mb-1">OpenAI API Key</label>
+                  <input
+                    type="password"
+                    value={settings.openaiApiKey}
+                    onChange={(e) => onUpdateSettings({ openaiApiKey: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
+                    placeholder="sk-..."
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-zinc-400 block mb-1">Model GPT</label>
+                  <select
+                    value={settings.openaiModel}
+                    onChange={(e) => onUpdateSettings({ openaiModel: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
+                  >
+                    <option value="gpt-4o-mini">gpt-4o-mini (Cepat & Hemat)</option>
+                    <option value="gpt-4o">gpt-4o (Pintar & Vision)</option>
+                    <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+                    <option value="gpt-4.1">gpt-4.1</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="text-[10px] text-zinc-400 block mb-1">
-                  Model Vision (Baca Layar)
-                </label>
-                <select
-                  value={settings.visionModel}
-                  onChange={(e) => onUpdateSettings({ visionModel: e.target.value })}
-                  className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
-                >
-                  <option value="">Sama dengan model utama</option>
-                  {models.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+            )}
+
+            {settings.provider === 'gemini' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] text-zinc-400 block mb-1">Gemini API Key</label>
+                  <input
+                    type="password"
+                    value={settings.geminiApiKey}
+                    onChange={(e) => onUpdateSettings({ geminiApiKey: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-red-500"
+                    placeholder="AIza..."
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-zinc-400 block mb-1">Model Gemini</label>
+                  <select
+                    value={settings.geminiModel}
+                    onChange={(e) => onUpdateSettings({ geminiModel: e.target.value })}
+                    className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
+                  >
+                    <option value="gemini-2.5-flash">gemini-2.5-flash (Cepat & Vision)</option>
+                    <option value="gemini-2.5-pro">gemini-2.5-pro (Super Pintar)</option>
+                    <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <label className="flex items-center gap-1.5 cursor-pointer">
