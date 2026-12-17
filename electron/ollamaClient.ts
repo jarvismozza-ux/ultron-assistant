@@ -387,26 +387,37 @@ export async function runUltronChat(
     }
   }
 
-  let useTools = req.enablePcControl;
+  const lastUserRaw = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+  let useTools = req.enablePcControl && needsPcTools(lastUserRaw);
   const maxSteps = 5;
 
-  // Instant pre-router: execute obvious PC commands immediately (<100ms) without waiting for LLM
-  if (req.enablePcControl && !req.attachScreen) {
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
-    if (lastUserMsg) {
-      const instant = await tryIntentFallback(
-        lastUserMsg.content,
-        cleanUrl,
-        req.model,
-        req.visionModel,
-        onToolEvent
-      );
-      if (instant) {
-        toolsExecuted.push(instant.event);
-        if (instant.imageBase64) capturedImage = instant.imageBase64;
-        lastUserMsg.content += `\n\n[Sistem sudah menjalankan aksi: ${instant.event.name} -> ${instant.event.output}. Berikan reaksi singkat yang seru & natural ke Bos!]`;
-        useTools = false;
+  // Instant pre-router: execute obvious PC commands immediately (<100ms) and reply without LLM lag
+  if (req.enablePcControl && !req.attachScreen && lastUserRaw) {
+    const instant = await tryIntentFallback(
+      lastUserRaw,
+      cleanUrl,
+      req.model,
+      req.visionModel,
+      onToolEvent
+    );
+    if (instant) {
+      toolsExecuted.push(instant.event);
+      if (instant.imageBase64) capturedImage = instant.imageBase64;
+      // For fast direct actions (open app/url, music, media, search), reply immediately in 0.1s!
+      if (instant.event.name !== 'capture_screen' && instant.event.name !== 'get_system_stats') {
+        const quickReply = buildInstantReply(instant.event);
+        onStreamChunk?.(quickReply);
+        return {
+          reply: quickReply,
+          toolsExecuted,
+          capturedImage,
+        };
       }
+      const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+      if (lastUserMsg) {
+        lastUserMsg.content += `\n\n[Sistem sudah menjalankan aksi: ${instant.event.name} -> ${instant.event.output}. Ringkas hasilnya ke Bos dengan gaya santai!]`;
+      }
+      useTools = false;
     }
   }
 
@@ -713,4 +724,37 @@ async function tryIntentFallback(
   onToolEvent?.(event);
   return { event, imageBase64: result.imageBase64 };
 }
+
+function needsPcTools(text: string): boolean {
+  return /(buka|bukain|open|jalankan|launch|tutup|matikan|restart|putar|putarin|setel|mainkan|play|pause|jeda|next|volume|suara|mute|bisukan|cari|search|googling|youtube|spotify|chrome|edge|whatsapp|discord|notepad|calc|kalkulator|vscode|folder|file|layar|screen|screenshot|pencarian|clipboard|salin|copy|cpu|ram|baterai|pc|komputer|laptop|sistem|powershell|cmd|terminal|http|www\.|\.com)/i.test(
+    text
+  );
+}
+
+function buildInstantReply(event: ToolEvent): string {
+  if (!event.success) {
+    return `Waduh Bos, agak nyangkut nih: ${event.output}`;
+  }
+  switch (event.name) {
+    case 'open_app': {
+      const app = String(event.args.app_name || 'aplikasi');
+      return `Siap Bos, ${app} udah langsung meluncur di layar!`;
+    }
+    case 'open_url':
+      return `Beres Bos, halaman webnya udah kebuka di browser!`;
+    case 'play_music': {
+      const q = String(event.args.query || 'lagu');
+      return `Gas Bos, langsung aku puterin "${q}" buat nemenin kamu!`;
+    }
+    case 'search_web': {
+      const q = String(event.args.query || '');
+      return `Udah aku cariin "${q}" di browser, silakan dicek Bos!`;
+    }
+    case 'media_control':
+      return `Siap Bos, kontrol media udah diatur!`;
+    default:
+      return `Beres Bos! ${event.output}`;
+  }
+}
+
 

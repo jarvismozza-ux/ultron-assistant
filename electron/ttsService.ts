@@ -4,20 +4,23 @@ export async function synthesizeNeuralSpeech(
   text: string,
   lang: 'id-ID' | 'en-US'
 ): Promise<string | null> {
-  const cleanText = text
+  let cleanText = text
     .replace(/```[\s\S]*?```/g, 'kode program.')
     .replace(/[*_`#>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   if (!cleanText) return null;
+  if (cleanText.length > 360) {
+    cleanText = cleanText.slice(0, 360).replace(/\s+\S*$/, '') + '.';
+  }
 
   const voice = lang === 'id-ID' ? 'id-ID-ArdiNeural' : 'en-US-AndrewNeural';
-  const tts = new MsEdgeTTS({ connectionTimeoutMs: 8000, synthesisTimeoutMs: 15000 });
+  const tts = new MsEdgeTTS({ connectionTimeoutMs: 4500, synthesisTimeoutMs: 7000 });
 
   try {
     await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-    const { audioStream } = tts.toStream(cleanText, { rate: '+5%', pitch: '-3Hz' });
+    const { audioStream } = tts.toStream(cleanText, { rate: '+10%', pitch: '-2Hz' });
 
     const chunks: Buffer[] = [];
     await new Promise<void>((resolve, reject) => {

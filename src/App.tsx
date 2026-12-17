@@ -186,7 +186,7 @@ export function App() {
           apiKey: activeApiKey,
           enablePcControl: settings.enablePcControl,
           attachScreen: shouldAttachScreen,
-          messages: nextHistory.slice(-12).map((m) => ({
+          messages: nextHistory.slice(-6).map((m) => ({
             role: m.role,
             content: m.content,
           })),
