@@ -129,7 +129,7 @@ function pick<T>(items: T[]): T {
 function cleanFiller(text: string): string {
   return text
     .replace(
-      /\b(ultron|bro|bos|tolong|coba|dong|deh|ya|nih|sih|dongg|plis|please|sekarang|aja|dulu|bentar|saya|aku|ku)\b/gi,
+      /\b(ultron|bro|bos|cuy|bre|gan|bang|min|eh|hey|oi|woi|kuy|yuk|tolong|coba|dong|dongg|deh|ya|yah|nih|tuh|sih|lah|kek|gitu|plis|please|sekarang|aja|dulu|bentar|saya|aku|ku|mau|pengen|pengin|ingin|buat|untuk|sama|lagi)\b/gi,
       ' '
     )
     .replace(/\s+/g, ' ')
@@ -305,33 +305,41 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 5. Play Music (YouTube / Spotify) - flexible Indonesian phrasing
-  const musicMatch = lower.match(
-    /(?:putar|puter|putarin|puterin|setel|stel|mainkan|mainin|play|dengar|dengerin|nyalain)\s+(?:lagu|musik|video|youtube)?\s*(.+)/i
-  );
-  const directSongMatch = lower.match(/(?:lagu|musik)\s+(.+)/i);
-  const rawMusicQuery = musicMatch?.[1] || directSongMatch?.[1];
-  if (rawMusicQuery) {
-    const query = cleanFiller(
+  // 5. Play Music (YouTube / Spotify) - flexible Indonesian phrasing (with or without title!)
+  const hasStopMusicIntent = /(stop|matikan|berhenti|tutup)\s*(lagu|musik|audio|youtube)/i.test(lower);
+  const musicMatch = !hasStopMusicIntent
+    ? lower.match(
+        /(?:putar|puter|putarin|puterin|setel|stel|mainkan|mainin|play|dengar|dengerin|nyalain)\s*(?:lagu|musik|video|youtube)?\s*(.*)/i
+      )
+    : null;
+  const directSongMatch = !hasStopMusicIntent ? lower.match(/(?:lagu|musik)\s*(.*)/i) : null;
+  if (musicMatch || directSongMatch) {
+    const rawMusicQuery = (musicMatch?.[1] || directSongMatch?.[1] || '').trim();
+    const cleanedQuery = cleanFiller(
       rawMusicQuery.replace(/\b(di youtube|di spotify|youtube|spotify)\b/gi, '')
     );
-    if (query) {
-      const platform = lower.includes('spotify') ? 'spotify' : 'youtube';
-      return {
-        skillId: 'music',
-        toolName: 'play_music',
-        args: { query, platform },
-        run: async () => playMusic(query, platform),
-        formatReply: (res) =>
-          res.success
-            ? pick([
-                `Gas Bos! Langsung aku puterin "${query}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}.`,
-                `Siap Bos, "${query}" meluncur buat nemenin kamu!`,
-                `Oke Bos, lagi nyetel "${query}" sekarang!`,
-              ])
-            : `Waduh Bos, gagal muter lagu: ${res.output}`,
-      };
-    }
+    const platform = lower.includes('spotify') ? 'spotify' : 'youtube';
+    const finalQuery = cleanedQuery || 'lagu hits indonesia santai';
+    return {
+      skillId: 'music',
+      toolName: 'play_music',
+      args: { query: finalQuery, platform },
+      run: async () => playMusic(finalQuery, platform),
+      formatReply: (res) => {
+        if (!res.success) return `Waduh Bos, gagal muter lagu: ${res.output}`;
+        if (!cleanedQuery) {
+          return pick([
+            'Siap Bos! Aku puterin lagu hits santai dulu ya. Kalau mau request penyanyi atau judul tinggal bilang aja!',
+            'Gas cuy! Lagi muterin musik santai di latar belakang buat nemenin kamu.',
+          ]);
+        }
+        return pick([
+          `Gas Bos! Langsung aku puterin "${cleanedQuery}" di ${platform === 'spotify' ? 'Spotify' : 'YouTube'}.`,
+          `Siap Bos, "${cleanedQuery}" meluncur di latar belakang!`,
+          `Oke Bos, lagi nyetel "${cleanedQuery}" sekarang!`,
+        ]);
+      },
+    };
   }
 
   // 6. Open YouTube + optional query
