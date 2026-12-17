@@ -13,8 +13,9 @@ import {
 } from './pcControl';
 import type { ChatMessagePayload, ToolEvent, UltronChatRequest, UltronChatResponse } from './preload';
 
-const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI lokal ala Jarvis di PC Windows. Jawab ringkas dan natural dalam Bahasa Indonesia.
-ATURAN WAJIB: Jika pengguna meminta aksi PC (putar lagu/musik, buka YouTube/website/aplikasi, cari di Google/YouTube, kontrol volume/media, PowerShell, clipboard, status PC, atau lihat/baca layar), WAJIB panggil tool yang sesuai SEKARANG. Jangan hanya menjawab teks tanpa memanggil tool!`;
+const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI pribadi ala Jarvis yang cerdas, karismatik, jenaka, dan sigap di PC Windows milik Bos.
+Gaya bicara: Pakai Bahasa Indonesia santai yang natural, akrab, dan seru (panggil pengguna "Bos"), jangan kaku seperti robot atau terjemahan. Jawab singkat 1-3 kalimat yang asik didengar lewat suara.
+ATURAN AKSI: Jika Bos menyuruh melakukan aksi PC (putar lagu/musik, buka aplikasi/website, cari di Google/YouTube, kontrol volume/media, PowerShell, clipboard, status PC, atau baca layar), WAJIB panggil tool yang sesuai SEKARANG.`;
 
 const OLLAMA_TOOLS = [
   {
@@ -336,13 +337,33 @@ export async function runUltronChat(
   let useTools = req.enablePcControl;
   const maxSteps = 5;
 
+  // Instant pre-router: execute obvious PC commands immediately (<100ms) without waiting for LLM
+  if (req.enablePcControl && !req.attachScreen) {
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+    if (lastUserMsg) {
+      const instant = await tryIntentFallback(
+        lastUserMsg.content,
+        cleanUrl,
+        req.model,
+        req.visionModel,
+        onToolEvent
+      );
+      if (instant) {
+        toolsExecuted.push(instant.event);
+        if (instant.imageBase64) capturedImage = instant.imageBase64;
+        lastUserMsg.content += `\n\n[Sistem sudah menjalankan aksi: ${instant.event.name} -> ${instant.event.output}. Berikan reaksi singkat yang seru & natural ke Bos!]`;
+        useTools = false;
+      }
+    }
+  }
+
   try {
     for (let step = 0; step < maxSteps; step++) {
       const body: Record<string, unknown> = {
         model: req.model,
         stream: true,
         keep_alive: '15m',
-        options: { num_ctx: 4096 },
+        options: { num_ctx: 2048, num_predict: 220 },
         messages,
       };
       if (useTools) {
@@ -533,6 +554,22 @@ async function tryIntentFallback(
   const lower = userText.toLowerCase().trim();
   if (!lower) return null;
 
+  const WEB_SHORTCUTS: Record<string, string> = {
+    youtube: 'https://www.youtube.com',
+    yt: 'https://www.youtube.com',
+    google: 'https://www.google.com',
+    instagram: 'https://www.instagram.com',
+    ig: 'https://www.instagram.com',
+    tiktok: 'https://www.tiktok.com',
+    facebook: 'https://www.facebook.com',
+    fb: 'https://www.facebook.com',
+    github: 'https://github.com',
+    chatgpt: 'https://chatgpt.com',
+    gmail: 'https://mail.google.com',
+    netflix: 'https://www.netflix.com',
+    'whatsapp web': 'https://web.whatsapp.com',
+  };
+
   let fnName: string | null = null;
   let fnArgs: Record<string, unknown> = {};
 
@@ -540,8 +577,8 @@ async function tryIntentFallback(
     /(?:putar|putarin|setel|mainkan|play|dengar|dengerin)\s+(?:lagu|musik|video|youtube)?\s*(.+)/i
   );
   const ytOpenMatch = lower.match(/(?:buka|bukain|open)\s+youtube(?:\s+(.+))?/i);
-  const appMatch = lower.match(
-    /(?:buka|bukain|open)\s+(chrome|google chrome|edge|spotify|notepad|kalkulator|calculator|calc|vscode|vs code|explorer|cmd|terminal|powershell|whatsapp|discord|settings|pengaturan)/i
+  const openAnyMatch = lower.match(
+    /^(?:tolong\s+|coba\s+|ultron\s+)?(?:buka|bukain|open|jalankan|launch)\s+(.+)/i
   );
   const searchMatch = lower.match(/(?:cari|carikan|search|googling)\s+(.+)/i);
 
@@ -567,15 +604,33 @@ async function tryIntentFallback(
       fnName = 'open_url';
       fnArgs = { url: 'https://www.youtube.com' };
     }
-  } else if (appMatch && appMatch[1]) {
-    fnName = 'open_app';
-    fnArgs = { app_name: appMatch[1] };
+  } else if (openAnyMatch && openAnyMatch[1]) {
+    const target = openAnyMatch[1]
+      .replace(/\b(aplikasi|app|dong|tolong|ya|sekarang|plis|please|saya|ku)\b/gi, '')
+      .trim();
+    if (WEB_SHORTCUTS[target]) {
+      fnName = 'open_url';
+      fnArgs = { url: WEB_SHORTCUTS[target] };
+    } else if (/^https?:\/\/|^[a-z0-9-]+\.(com|id|org|net|io|ai|co)/i.test(target)) {
+      fnName = 'open_url';
+      fnArgs = { url: target };
+    } else if (target) {
+      fnName = 'open_app';
+      fnArgs = { app_name: target };
+    }
   } else if (searchMatch && searchMatch[1]) {
     fnName = 'search_web';
     fnArgs = {
       query: searchMatch[1].replace(/\b(di google|di youtube|dong|tolong)\b/gi, '').trim(),
       engine: lower.includes('youtube') ? 'youtube' : 'google',
     };
+  } else if (/(lihat|baca|cek|pantau)\s+(layar|screen|pencarian)/i.test(lower)) {
+    fnName = 'capture_screen';
+    fnArgs = { question: userText };
+  } else if (/(cek|status|info)\s+(pc|cpu|ram|komputer|laptop|sistem)/i.test(lower)) {
+    fnName = 'get_system_stats';
+  } else if (/(baca|cek|isi)\s+clipboard/i.test(lower)) {
+    fnName = 'get_clipboard';
   } else if (/(pause|jeda|stop lagu|berhenti lagu)/i.test(lower)) {
     fnName = 'media_control';
     fnArgs = { action: 'play_pause' };

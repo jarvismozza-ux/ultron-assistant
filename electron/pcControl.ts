@@ -30,6 +30,8 @@ const APP_ALIASES: Record<string, string> = {
   terminal: 'wt',
   powershell: 'powershell',
   spotify: 'spotify:',
+  whatsapp: 'whatsapp:',
+  wa: 'whatsapp:',
   settings: 'ms-settings:',
   pengaturan: 'ms-settings:',
   taskmgr: 'taskmgr',
@@ -38,6 +40,11 @@ const APP_ALIASES: Record<string, string> = {
   word: 'winword',
   excel: 'excel',
   powerpoint: 'powerpnt',
+  discord: 'discord',
+  telegram: 'telegram',
+  steam: 'steam:',
+  downloads: 'shell:Downloads',
+  download: 'shell:Downloads',
 };
 
 async function runPowerShellRaw(script: string, timeoutMs = 15000): Promise<string> {
@@ -55,15 +62,77 @@ async function runPowerShellRaw(script: string, timeoutMs = 15000): Promise<stri
 
 export async function openApp(appName: string): Promise<ToolResult> {
   try {
-    const key = appName.trim().toLowerCase();
-    const target = APP_ALIASES[key] || appName.trim();
+    const rawName = appName.trim();
+    const key = rawName.toLowerCase();
+    const target = APP_ALIASES[key] || rawName;
+    const safeTarget = target.replace(/"/g, '`"');
+    const safeRaw = rawName.replace(/"/g, '`"');
 
     if (isWindows) {
-      await runPowerShellRaw(`Start-Process "${target.replace(/"/g, '`"')}"`);
+      const psLauncher = `
+$ErrorActionPreference = 'Stop'
+$target = "${safeTarget}"
+$raw = "${safeRaw}"
+
+# 1. Direct known paths for Chrome / Edge / Discord
+$knownPaths = @{
+  "chrome" = @(
+    "$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe",
+    "\${env:ProgramFiles(x86)}\\Google\\Chrome\\Application\\chrome.exe",
+    "$env:LOCALAPPDATA\\Google\\Chrome\\Application\\chrome.exe"
+  )
+  "msedge" = @(
+    "\${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe",
+    "$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe"
+  )
+}
+if ($knownPaths.ContainsKey($target.ToLower())) {
+  foreach ($p in $knownPaths[$target.ToLower()]) {
+    if ($p -and (Test-Path $p)) {
+      Start-Process $p
+      Write-Output "OK:$p"
+      exit 0
+    }
+  }
+}
+
+# 2. Try direct Start-Process (handles URI schemes like spotify:, whatsapp:, App Paths, PATH)
+try {
+  Start-Process $target
+  Write-Output "OK:$target"
+  exit 0
+} catch {}
+
+# 3. Search Windows Start Menu shortcuts (.lnk)
+$startMenuDirs = @(
+  "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
+  "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
+)
+$lnk = Get-ChildItem -Path $startMenuDirs -Recurse -Filter "*.lnk" -ErrorAction SilentlyContinue |
+  Where-Object { $_.BaseName -like "*$raw*" } |
+  Select-Object -First 1
+if ($lnk) {
+  Start-Process $lnk.FullName
+  Write-Output "OK:$($lnk.BaseName)"
+  exit 0
+}
+
+# 4. Search UWP / Microsoft Store apps via Get-StartApps
+$uwp = Get-StartApps | Where-Object { $_.Name -like "*$raw*" } | Select-Object -First 1
+if ($uwp) {
+  Start-Process "explorer.exe" "shell:AppsFolder\\$($uwp.AppID)"
+  Write-Output "OK:$($uwp.Name)"
+  exit 0
+}
+
+throw "Aplikasi '$raw' tidak ditemukan di PC."
+`;
+      const out = await runPowerShellRaw(psLauncher, 15000);
+      return { success: true, output: `Berhasil membuka ${rawName} (${out})` };
     } else {
       await execAsync(`xdg-open "${target}" || "${target}" &`);
+      return { success: true, output: `Berhasil membuka aplikasi: ${rawName}` };
     }
-    return { success: true, output: `Berhasil membuka aplikasi: ${appName}` };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal membuka ${appName}: ${msg}` };
