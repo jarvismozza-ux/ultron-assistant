@@ -11,6 +11,7 @@ import {
   PhoneCall,
   Pin,
   PinOff,
+  RefreshCw,
   Send,
   Settings,
   Terminal,
@@ -24,7 +25,10 @@ import type { ChatMessage, ToolEvent, UltronSettings } from '../types';
 interface HudPanelProps {
   messages: ChatMessage[];
   settings: UltronSettings;
+  ollamaOnline: boolean;
+  ollamaModels: string[];
   isThinking: boolean;
+  streamingText: string;
   liveToolEvents: ToolEvent[];
   isListening: boolean;
   isTranscribing: boolean;
@@ -32,6 +36,7 @@ interface HudPanelProps {
   interimTranscript: string;
   voiceError: string | null;
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
+  onRefreshOllama: () => void;
   onSendMessage: (text: string) => void;
   onToggleVoice: () => void;
   onStopSpeaking: () => void;
@@ -43,7 +48,10 @@ interface HudPanelProps {
 export const HudPanel: React.FC<HudPanelProps> = ({
   messages,
   settings,
+  ollamaOnline,
+  ollamaModels,
   isThinking,
+  streamingText,
   liveToolEvents,
   isListening,
   isTranscribing,
@@ -51,6 +59,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   interimTranscript,
   voiceError,
   onUpdateSettings,
+  onRefreshOllama,
   onSendMessage,
   onToggleVoice,
   onStopSpeaking,
@@ -64,7 +73,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isThinking, liveToolEvents]);
+  }, [messages, isThinking, streamingText, liveToolEvents]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,10 +100,14 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold tracking-[0.2em] text-red-100">ULTRON</span>
               <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                BOT SIAP
+                {settings.enableLocalAiChat && ollamaOnline ? 'HYBRID LOKAL' : 'BOT SIAP'}
               </span>
             </div>
-            <p className="text-[10px] text-zinc-400">Bot Cepat • Kontrol PC & Suara</p>
+            <p className="text-[10px] text-zinc-400 truncate max-w-[180px]">
+              {settings.enableLocalAiChat && ollamaOnline
+                ? `Bot Cepat + ${settings.ollamaModel}`
+                : 'Bot Cepat • Kontrol PC & Suara'}
+            </p>
           </div>
         </div>
 
@@ -151,7 +164,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       {showSettings && (
         <div className="p-3 bg-zinc-900/95 border-b border-red-500/20 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-red-300">Pengaturan Suara & Tampilan</span>
+            <span className="font-semibold text-red-300">Pengaturan ULTRON</span>
             <button
               onClick={onClearChat}
               className="text-[10px] text-zinc-400 hover:text-red-400 underline"
@@ -160,7 +173,17 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.enableLocalAiChat}
+                onChange={(e) => onUpdateSettings({ enableLocalAiChat: e.target.checked })}
+                className="accent-red-500"
+              />
+              <span>Ngobrol Bebas (Ollama Lokal)</span>
+            </label>
+
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -168,17 +191,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 onChange={(e) => onUpdateSettings({ ttsEnabled: e.target.checked })}
                 className="accent-red-500"
               />
-              <span>Suara ULTRON (TTS)</span>
-            </label>
-
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.alwaysOnTop}
-                onChange={(e) => onUpdateSettings({ alwaysOnTop: e.target.checked })}
-                className="accent-red-500"
-              />
-              <span>Melayang di Atas</span>
+              <span>Suara TTS</span>
             </label>
 
             <select
@@ -192,6 +205,44 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               <option value="en-US">Language: EN</option>
             </select>
           </div>
+
+          {settings.enableLocalAiChat && (
+            <div className="grid grid-cols-1 gap-1.5 pt-1 border-t border-zinc-800">
+              <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                <span>Model Ngobrol Lokal (Tanpa Tool/Vision)</span>
+                <span className={ollamaOnline ? 'text-emerald-400' : 'text-amber-400'}>
+                  {ollamaOnline ? '● Ollama Nyala' : '○ Ollama Mati'}
+                </span>
+              </div>
+              <div className="flex gap-1.5">
+                <select
+                  value={settings.ollamaModel}
+                  onChange={(e) => onUpdateSettings({ ollamaModel: e.target.value })}
+                  className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-red-500"
+                >
+                  {ollamaModels.length === 0 ? (
+                    <option value={settings.ollamaModel}>
+                      {settings.ollamaModel || 'qwen2.5:3b'}
+                    </option>
+                  ) : (
+                    ollamaModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  type="button"
+                  onClick={onRefreshOllama}
+                  title="Cek model Ollama"
+                  className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -206,7 +257,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           <span>Call GPT</span>
         </button>
         <button
-          onClick={() => onSendMessage('Putar lagu santai di YouTube')}
+          onClick={() => onSendMessage('Putar lagu santai')}
           disabled={isThinking}
           className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-[11px] text-zinc-300 transition-colors"
         >
@@ -248,10 +299,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
             </div>
             <h3 className="text-sm font-semibold text-zinc-100">ULTRON Siap Bos!</h3>
             <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-              Klik Mic atau ketik perintah langsung: <br />
-              <span className="text-red-300">"Putar lagu Coldplay"</span>,{' '}
-              <span className="text-red-300">"Buka Chrome"</span>,{' '}
-              <span className="text-red-300">"Cari file skripsi di explorer"</span>, atau{' '}
+              Bisa ngobrol bebas atau langsung kasih perintah PC: <br />
+              <span className="text-red-300">"Lagi pengen dengerin lagu nih"</span>,{' '}
+              <span className="text-red-300">"Bukain Chrome"</span>,{' '}
               <span className="text-emerald-300">"Telepon ChatGPT"</span>.
             </p>
           </div>
@@ -307,9 +357,15 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 <span>Menjalankan {t.name}...</span>
               </div>
             ))}
-            <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-              <span>Menjalankan perintah...</span>
+            <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-100">
+              {streamingText ? (
+                <div className="whitespace-pre-wrap break-words">{streamingText}</div>
+              ) : (
+                <div className="flex items-center gap-2 text-zinc-400">
+                  <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
+                  <span>ULTRON sedang membalas...</span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -356,7 +412,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Perintah untuk ULTRON (misal: buka Chrome)..."
+          placeholder="Ngobrol atau kasih perintah ke ULTRON..."
           className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-red-500/70"
         />
 

@@ -11,6 +11,7 @@ import {
   stopBackgroundMusic,
   ToolResult,
 } from './pcControl';
+import { LocalChatMessage, streamLocalChat } from './localChat';
 import type { ToolEvent } from './preload';
 
 export interface SkillMatch {
@@ -691,13 +692,39 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
   return null;
 }
 
+export interface BotCommandRequest {
+  text: string;
+  history?: LocalChatMessage[];
+  enableLocalAiChat?: boolean;
+  ollamaUrl?: string;
+  ollamaModel?: string;
+}
+
 export async function runSkillBotOnly(
-  userText: string,
+  reqOrText: string | BotCommandRequest,
   onToolEvent?: (event: ToolEvent) => void,
   onStreamChunk?: (chunk: string) => void
 ): Promise<{ reply: string; toolsExecuted: ToolEvent[] }> {
+  const req: BotCommandRequest =
+    typeof reqOrText === 'string' ? { text: reqOrText } : reqOrText;
+  const userText = req.text;
+
   const matched = matchLocalSkill(userText);
   if (!matched) {
+    if (req.enableLocalAiChat) {
+      const history: LocalChatMessage[] =
+        req.history && req.history.length > 0
+          ? req.history
+          : [{ role: 'user', content: userText }];
+      const chatRes = await streamLocalChat(
+        req.ollamaUrl || 'http://127.0.0.1:11434',
+        req.ollamaModel || 'qwen2.5:3b',
+        history,
+        onStreamChunk
+      );
+      return { reply: chatRes.reply, toolsExecuted: [] };
+    }
+
     const reply = pick([
       `Hmm aku belum nangkap maksud "${userText}" Bos. Coba bilang kayak "pengen dengerin lagu", "bukain Chrome", "cari file...", atau "telepon ChatGPT"!`,
       `Aku belum paham skill untuk "${userText}" nih Bos. Ketik "skill" buat lihat apa aja yang udah bisa aku kerjain!`,

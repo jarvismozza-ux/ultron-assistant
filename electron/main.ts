@@ -10,7 +10,8 @@ import {
   Tray,
   nativeImage,
 } from 'electron';
-import { runSkillBotOnly } from './skills';
+import { BotCommandRequest, runSkillBotOnly } from './skills';
+import { checkLocalOllama, listLocalOllamaTextModels } from './localChat';
 import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
 
 let mainWindow: BrowserWindow | null = null;
@@ -176,10 +177,24 @@ ipcMain.handle('app:quit', () => {
   app.quit();
 });
 
-ipcMain.handle('bot:command', async (event, text: string) => {
-  return runSkillBotOnly(text, (toolEvent) => {
-    event.sender.send('ultron:tool-event', toolEvent);
-  });
+ipcMain.handle('ollama:check', async (_event, baseUrl: string) => {
+  return checkLocalOllama(baseUrl);
+});
+
+ipcMain.handle('ollama:models', async (_event, baseUrl: string) => {
+  return listLocalOllamaTextModels(baseUrl);
+});
+
+ipcMain.handle('bot:command', async (event, payload: BotCommandRequest | string) => {
+  return runSkillBotOnly(
+    payload,
+    (toolEvent) => {
+      event.sender.send('ultron:tool-event', toolEvent);
+    },
+    (chunk) => {
+      event.sender.send('ultron:chat-stream', chunk);
+    }
+  );
 });
 
 ipcMain.handle('tts:speak', async (_event, text: string, lang: 'id-ID' | 'en-US') => {

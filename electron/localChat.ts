@@ -1,0 +1,109 @@
+export interface LocalChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+const ULTRON_CHAT_PROMPT = `Kamu ULTRON, asisten pribadi sekaligus teman ngobrol yang asik, santai, jenaka, dan akrab di PC Windows milik Bos.
+Gaya bicara: Pakai Bahasa Indonesia santai sehari-hari yang natural (panggil pengguna "Bos"), jangan kaku seperti robot atau terjemahan. Jawab ringkas 1-3 kalimat biar enak didengar lewat suara.`;
+
+export async function checkLocalOllama(baseUrl: string): Promise<boolean> {
+  try {
+    const clean = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${clean}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function listLocalOllamaTextModels(baseUrl: string): Promise<string[]> {
+  try {
+    const clean = baseUrl.replace(/\/+$/, '');
+    const res = await fetch(`${clean}/api/tags`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { models?: Array<{ name: string }> };
+    return (data.models || [])
+      .map((m) => m.name)
+      .filter((name) => !/vision|llava|moondream|embed/i.test(name));
+  } catch {
+    return [];
+  }
+}
+
+export async function streamLocalChat(
+  baseUrl: string,
+  model: string,
+  history: LocalChatMessage[],
+  onStreamChunk?: (fullText: string) => void
+): Promise<{ reply: string; usedOllama: boolean }> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const targetModel = model.trim() || 'qwen2.5:3b';
+
+  const messages: LocalChatMessage[] = [
+    { role: 'system', content: ULTRON_CHAT_PROMPT },
+    ...history.slice(-6),
+  ];
+
+  try {
+    const res = await fetch(`${clean}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        stream: true,
+        keep_alive: '15m',
+        options: { num_ctx: 2048, num_predict: 160 },
+        messages,
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+
+    if (!res.ok || !res.body) {
+      return {
+        reply: `Otak lokal Ollama (${targetModel}) belum siap nih Bos. Pastikan Ollama nyala, atau ketik "skill" untuk lihat perintah PC yang langsung jalan!`,
+        usedOllama: false,
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            message?: { content?: string };
+          };
+          if (parsed.message?.content) {
+            fullText += parsed.message.content;
+            onStreamChunk?.(fullText);
+          }
+        } catch {
+          // ignore partial line
+        }
+      }
+    }
+
+    return {
+      reply: fullText.trim() || 'Siap Bos, ada lagi yang mau dibahas?',
+      usedOllama: true,
+    };
+  } catch {
+    return {
+      reply:
+        'Lagi mode Bot Cepat nih Bos (Ollama belum nyala), jadi aku fokus ke perintah PC dulu. Ketik "skill" untuk lihat daftar perintah, atau buka Ollama kalau mau ngobrol bebas!',
+      usedOllama: false,
+    };
+  }
+}

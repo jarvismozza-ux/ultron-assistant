@@ -8,6 +8,9 @@ const DEFAULT_SETTINGS: UltronSettings = {
   alwaysOnTop: true,
   ttsEnabled: true,
   voiceLang: 'id-ID',
+  enableLocalAiChat: true,
+  ollamaUrl: 'http://127.0.0.1:11434',
+  ollamaModel: 'qwen2.5:3b',
 };
 
 function loadSettings(): UltronSettings {
@@ -23,8 +26,11 @@ function loadSettings(): UltronSettings {
 export function App() {
   const [mode, setMode] = useState<'orb' | 'hud'>('orb');
   const [settings, setSettings] = useState<UltronSettings>(loadSettings);
+  const [ollamaOnline, setOllamaOnline] = useState(false);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
   const [liveToolEvents, setLiveToolEvents] = useState<ToolEvent[]>([]);
 
   const {
@@ -54,12 +60,35 @@ export function App() {
     });
   }, []);
 
+  const refreshOllama = useCallback(async () => {
+    if (!window.ultron) return;
+    const online = await window.ultron.checkOllama(settings.ollamaUrl);
+    setOllamaOnline(online);
+    if (online) {
+      const list = await window.ultron.listOllamaModels(settings.ollamaUrl);
+      setOllamaModels(list);
+      if (list.length > 0 && !list.includes(settings.ollamaModel)) {
+        const preferred = list.find((m) => m.includes('qwen2.5:3b')) || list[0];
+        updateSettings({ ollamaModel: preferred });
+      }
+    }
+  }, [settings.ollamaModel, settings.ollamaUrl, updateSettings]);
+
+  useEffect(() => {
+    refreshOllama();
+    const timer = setInterval(refreshOllama, 15000);
+    return () => clearInterval(timer);
+  }, [refreshOllama]);
+
   const switchMode = useCallback(async (nextMode: 'orb' | 'hud') => {
     setMode(nextMode);
     await window.ultron?.setMode(nextMode);
   }, []);
 
   useEffect(() => {
+    const unsubStream = window.ultron?.onChatStream((chunk) => {
+      setStreamingText(chunk);
+    });
     const unsubTool = window.ultron?.onToolEvent((evt) => {
       setLiveToolEvents((prev) => [...prev, evt]);
     });
@@ -71,6 +100,7 @@ export function App() {
       });
     });
     return () => {
+      unsubStream?.();
       unsubTool?.();
       unsubShortcut?.();
     };
@@ -80,6 +110,7 @@ export function App() {
     async (text: string) => {
       if (!text.trim() || isThinking) return;
       setLiveToolEvents([]);
+      setStreamingText('');
 
       const userMsg: ChatMessage = {
         id: `${Date.now()}-user`,
@@ -91,7 +122,8 @@ export function App() {
         }),
       };
 
-      setMessages((prev) => [...prev, userMsg]);
+      const nextHistory = [...messages, userMsg];
+      setMessages(nextHistory);
       setIsThinking(true);
 
       if (!window.ultron) {
@@ -114,7 +146,17 @@ export function App() {
       }
 
       try {
-        const response = await window.ultron.runCommand(text.trim());
+        const response = await window.ultron.runCommand({
+          text: text.trim(),
+          history: nextHistory.slice(-6).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          enableLocalAiChat: settings.enableLocalAiChat,
+          ollamaUrl: settings.ollamaUrl,
+          ollamaModel: settings.ollamaModel,
+        });
+
         const assistantMsg: ChatMessage = {
           id: `${Date.now()}-bot`,
           role: 'assistant',
@@ -144,10 +186,11 @@ export function App() {
         ]);
       } finally {
         setIsThinking(false);
+        setStreamingText('');
         setLiveToolEvents([]);
       }
     },
-    [isThinking, speak]
+    [isThinking, messages, settings.enableLocalAiChat, settings.ollamaModel, settings.ollamaUrl, speak]
   );
 
   const handleToggleVoice = useCallback(() => {
@@ -180,7 +223,10 @@ export function App() {
     <HudPanel
       messages={messages}
       settings={settings}
+      ollamaOnline={ollamaOnline}
+      ollamaModels={ollamaModels}
       isThinking={isThinking}
+      streamingText={streamingText}
       liveToolEvents={liveToolEvents}
       isListening={isListening}
       isTranscribing={isTranscribing}
@@ -188,6 +234,7 @@ export function App() {
       interimTranscript={interimTranscript}
       voiceError={voiceError}
       onUpdateSettings={updateSettings}
+      onRefreshOllama={refreshOllama}
       onSendMessage={handleSendMessage}
       onToggleVoice={handleToggleVoice}
       onStopSpeaking={stopSpeaking}

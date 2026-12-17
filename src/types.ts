@@ -17,6 +17,9 @@ export interface UltronSettings {
   alwaysOnTop: boolean;
   ttsEnabled: boolean;
   voiceLang: 'id-ID' | 'en-US';
+  enableLocalAiChat: boolean;
+  ollamaUrl: string;
+  ollamaModel: string;
 }
 
 export interface UltronBridge {
@@ -24,11 +27,20 @@ export interface UltronBridge {
   setAlwaysOnTop: (flag: boolean) => Promise<boolean>;
   hideWindow: () => Promise<boolean>;
   quitApp: () => Promise<void>;
-  runCommand: (text: string) => Promise<{
+  checkOllama: (baseUrl: string) => Promise<boolean>;
+  listOllamaModels: (baseUrl: string) => Promise<string[]>;
+  runCommand: (payload: {
+    text: string;
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    enableLocalAiChat?: boolean;
+    ollamaUrl?: string;
+    ollamaModel?: string;
+  }) => Promise<{
     reply: string;
     toolsExecuted: ToolEvent[];
   }>;
   speakNeural: (text: string, lang: 'id-ID' | 'en-US') => Promise<string | null>;
+  onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
   onGlobalShortcut: (cb: () => void) => () => void;
 }

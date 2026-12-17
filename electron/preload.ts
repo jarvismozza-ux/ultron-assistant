@@ -7,6 +7,14 @@ export interface ToolEvent {
   success: boolean;
 }
 
+export interface BotCommandPayload {
+  text: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  enableLocalAiChat?: boolean;
+  ollamaUrl?: string;
+  ollamaModel?: string;
+}
+
 export interface UltronBotResponse {
   reply: string;
   toolsExecuted: ToolEvent[];
@@ -18,12 +26,22 @@ contextBridge.exposeInMainWorld('ultron', {
   hideWindow: () => ipcRenderer.invoke('window:hide'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
 
-  runCommand: (text: string): Promise<UltronBotResponse> =>
-    ipcRenderer.invoke('bot:command', text),
+  checkOllama: (baseUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke('ollama:check', baseUrl),
+  listOllamaModels: (baseUrl: string): Promise<string[]> =>
+    ipcRenderer.invoke('ollama:models', baseUrl),
+
+  runCommand: (payload: BotCommandPayload): Promise<UltronBotResponse> =>
+    ipcRenderer.invoke('bot:command', payload),
 
   speakNeural: (text: string, lang: 'id-ID' | 'en-US'): Promise<string | null> =>
     ipcRenderer.invoke('tts:speak', text, lang),
 
+  onChatStream: (callback: (chunk: string) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, chunk: string) => callback(chunk);
+    ipcRenderer.on('ultron:chat-stream', listener);
+    return () => ipcRenderer.removeListener('ultron:chat-stream', listener);
+  },
   onToolEvent: (callback: (event: ToolEvent) => void) => {
     const listener = (_: Electron.IpcRendererEvent, data: ToolEvent) => callback(data);
     ipcRenderer.on('ultron:tool-event', listener);
