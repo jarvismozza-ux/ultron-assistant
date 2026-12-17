@@ -1,10 +1,11 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
-import { clipboard, desktopCapturer, shell } from 'electron';
+import { BrowserWindow, clipboard, desktopCapturer, shell } from 'electron';
 
 const execAsync = promisify(exec);
 const isWindows = process.platform === 'win32';
+let bgMusicWindow: BrowserWindow | null = null;
 
 export interface ToolResult {
   success: boolean;
@@ -49,13 +50,13 @@ const APP_ALIASES: Record<string, string> = {
 
 async function runPowerShellRaw(script: string, timeoutMs = 15000): Promise<string> {
   if (!isWindows) {
-    const { stdout, stderr } = await execAsync(script, { timeout: timeoutMs });
+    const { stdout, stderr } = await execAsync(script, { timeout: timeoutMs, windowsHide: true });
     return (stdout || stderr || '').trim();
   }
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   const { stdout, stderr } = await execAsync(
-    `powershell -NoProfile -NonInteractive -EncodedCommand ${encoded}`,
-    { timeout: timeoutMs }
+    `powershell -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encoded}`,
+    { timeout: timeoutMs, windowsHide: true }
   );
   return (stdout || stderr || '').trim();
 }
@@ -167,6 +168,15 @@ export async function searchWeb(query: string, engine = 'google'): Promise<ToolR
   }
 }
 
+export function stopBackgroundMusic(): ToolResult {
+  if (bgMusicWindow && !bgMusicWindow.isDestroyed()) {
+    bgMusicWindow.close();
+    bgMusicWindow = null;
+    return { success: true, output: 'Musik latar dihentikan.' };
+  }
+  return { success: false, output: 'Tidak ada musik latar yang sedang diputar.' };
+}
+
 export async function playMusic(query: string, platform = 'youtube'): Promise<ToolResult> {
   try {
     if (platform.toLowerCase() === 'spotify') {
@@ -175,7 +185,7 @@ export async function playMusic(query: string, platform = 'youtube'): Promise<To
       return { success: true, output: `Membuka pencarian Spotify untuk: "${query}"` };
     }
 
-    // Try resolving top YouTube video ID so it auto-plays directly
+    // Try resolving top YouTube video ID and play in hidden background window (zero focus stealing!)
     try {
       const res = await fetch(
         `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
@@ -191,9 +201,24 @@ export async function playMusic(query: string, platform = 'youtube'): Promise<To
         const html = await res.text();
         const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
         if (match && match[1]) {
-          const watchUrl = `https://www.youtube.com/watch?v=${match[1]}`;
-          await shell.openExternal(watchUrl);
-          return { success: true, output: `Memutar "${query}" di YouTube (${watchUrl})` };
+          const watchUrl = `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
+          if (bgMusicWindow && !bgMusicWindow.isDestroyed()) {
+            bgMusicWindow.close();
+          }
+          bgMusicWindow = new BrowserWindow({
+            show: false,
+            width: 800,
+            height: 600,
+            webPreferences: {
+              nodeIntegration: false,
+              contextIsolation: true,
+            },
+          });
+          bgMusicWindow.on('closed', () => {
+            bgMusicWindow = null;
+          });
+          await bgMusicWindow.loadURL(watchUrl);
+          return { success: true, output: `Memutar "${query}" di latar belakang (${watchUrl})` };
         }
       }
     } catch {

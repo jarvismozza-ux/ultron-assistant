@@ -8,6 +8,7 @@ import {
   playMusic,
   searchLocalFiles,
   searchWeb,
+  stopBackgroundMusic,
   ToolResult,
 } from './pcControl';
 import type { ToolEvent } from './preload';
@@ -18,6 +19,107 @@ export interface SkillMatch {
   args: Record<string, unknown>;
   run: () => Promise<ToolResult>;
   formatReply: (res: ToolResult) => string;
+}
+
+const TYPO_DICTIONARY = [
+  'buka',
+  'putar',
+  'setel',
+  'mainkan',
+  'lagu',
+  'musik',
+  'cari',
+  'file',
+  'folder',
+  'explorer',
+  'chrome',
+  'youtube',
+  'spotify',
+  'whatsapp',
+  'discord',
+  'telegram',
+  'chatgpt',
+  'telepon',
+  'clipboard',
+  'volume',
+  'suara',
+  'pause',
+  'lanjut',
+  'status',
+  'skill',
+  'matikan',
+  'berhenti',
+  'ultron',
+  'halo',
+  'makasih',
+];
+
+const SHORT_TYPOS: Record<string, string> = {
+  bka: 'buka',
+  bk: 'buka',
+  buak: 'buka',
+  bula: 'buka',
+  ptar: 'putar',
+  ptr: 'putar',
+  lgu: 'lagu',
+  lga: 'lagu',
+  cri: 'cari',
+  cr: 'cari',
+  cair: 'cari',
+  ytub: 'youtube',
+  yutub: 'youtube',
+  yuutbe: 'youtube',
+  utube: 'youtube',
+  wa: 'whatsapp',
+  wasap: 'whatsapp',
+  gpt: 'chatgpt',
+  chtgpt: 'chatgpt',
+  tlpon: 'telepon',
+  telpon: 'telepon',
+  crom: 'chrome',
+  krome: 'chrome',
+};
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      dp[i][j] =
+        a[i - 1] === b[j - 1]
+          ? dp[i - 1][j - 1]
+          : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+    }
+  }
+  return dp[m][n];
+}
+
+function normalizeTypos(text: string): string {
+  return text
+    .split(/\s+/)
+    .map((word) => {
+      const clean = word.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!clean) return word;
+      if (SHORT_TYPOS[clean]) return SHORT_TYPOS[clean];
+      if (clean.length < 4 || TYPO_DICTIONARY.includes(clean)) return word;
+
+      const maxDist = clean.length >= 6 ? 2 : 1;
+      let bestWord = word;
+      let bestDist = maxDist + 1;
+      for (const dict of TYPO_DICTIONARY) {
+        if (Math.abs(dict.length - clean.length) > maxDist) continue;
+        const d = levenshtein(clean, dict);
+        if (d < bestDist) {
+          bestDist = d;
+          bestWord = dict;
+        }
+      }
+      return bestDist <= maxDist ? bestWord : word;
+    })
+    .join(' ');
 }
 
 function pick<T>(items: T[]): T {
@@ -63,7 +165,8 @@ export const SKILL_LIST_INFO = [
 
 export function matchLocalSkill(userText: string): SkillMatch | null {
   const raw = userText.trim();
-  const lower = raw.toLowerCase();
+  const normalized = normalizeTypos(raw);
+  const lower = normalized.toLowerCase();
   if (!lower) return null;
 
   // 1. Help / List Skills
@@ -375,8 +478,20 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 10. Media Controls
-  if (/(pause|jeda|stop lagu|berhenti lagu|lanjut lagu|play lagu)/i.test(lower)) {
+  // 10. Media & Background Music Controls
+  if (/(stop|matikan|berhenti|tutup)\s*(lagu|musik|audio|youtube)/i.test(lower)) {
+    return {
+      skillId: 'stop_music',
+      toolName: 'stop_background_music',
+      args: {},
+      run: async () => stopBackgroundMusic(),
+      formatReply: (res) =>
+        res.success
+          ? pick(['Oke Bos, musik latarnya udah aku matiin!', 'Siap, musik udah berhenti Bos!'])
+          : 'Lagi gak ada musik latar yang muter Bos, atau coba aku jeda medianya ya.',
+    };
+  }
+  if (/(pause|jeda|lanjut lagu|play lagu)/i.test(lower)) {
     return {
       skillId: 'media',
       toolName: 'media_control',
