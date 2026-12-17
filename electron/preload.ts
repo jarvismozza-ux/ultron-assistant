@@ -39,10 +39,16 @@ contextBridge.exposeInMainWorld('ultron', {
   listModels: (baseUrl: string) => ipcRenderer.invoke('ollama:models', baseUrl),
   chat: (req: UltronChatRequest): Promise<UltronChatResponse> =>
     ipcRenderer.invoke('ollama:chat', req),
+  abortChat: () => ipcRenderer.invoke('ollama:abort'),
 
   captureScreen: () => ipcRenderer.invoke('pc:capture-screen'),
   getSystemStats: () => ipcRenderer.invoke('pc:system-stats'),
 
+  onChatStream: (callback: (chunk: string) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, chunk: string) => callback(chunk);
+    ipcRenderer.on('ultron:chat-stream', listener);
+    return () => ipcRenderer.removeListener('ultron:chat-stream', listener);
+  },
   onToolEvent: (callback: (event: ToolEvent) => void) => {
     const listener = (_: Electron.IpcRendererEvent, data: ToolEvent) => callback(data);
     ipcRenderer.on('ultron:tool-event', listener);

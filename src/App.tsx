@@ -31,11 +31,13 @@ export function App() {
   const [models, setModels] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isThinking, setIsThinking] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
   const [liveToolEvents, setLiveToolEvents] = useState<ToolEvent[]>([]);
   const [attachScreen, setAttachScreen] = useState(false);
 
   const {
     isListening,
+    isTranscribing,
     isSpeaking,
     interimTranscript,
     voiceError,
@@ -68,10 +70,19 @@ export function App() {
       const list = await window.ultron.listModels(settings.baseUrl);
       setModels(list);
       if (list.length > 0 && !list.includes(settings.model)) {
-        updateSettings({ model: list[0] });
+        const preferredChat =
+          list.find((m) => !m.toLowerCase().includes('vision') && !m.toLowerCase().includes('llava')) ||
+          list[0];
+        const preferredVision =
+          list.find((m) => m.toLowerCase().includes('vision') || m.toLowerCase().includes('llava')) ||
+          '';
+        updateSettings({
+          model: preferredChat,
+          ...(preferredVision && !settings.visionModel ? { visionModel: preferredVision } : {}),
+        });
       }
     }
-  }, [settings.baseUrl, settings.model, updateSettings]);
+  }, [settings.baseUrl, settings.model, settings.visionModel, updateSettings]);
 
   useEffect(() => {
     refreshOllama();
@@ -85,6 +96,9 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const unsubStream = window.ultron?.onChatStream((chunk) => {
+      setStreamingText(chunk);
+    });
     const unsubTool = window.ultron?.onToolEvent((evt) => {
       setLiveToolEvents((prev) => [...prev, evt]);
     });
@@ -96,6 +110,7 @@ export function App() {
       });
     });
     return () => {
+      unsubStream?.();
       unsubTool?.();
       unsubShortcut?.();
     };
@@ -190,11 +205,18 @@ export function App() {
         ]);
       } finally {
         setIsThinking(false);
+        setStreamingText('');
         setLiveToolEvents([]);
       }
     },
     [attachScreen, isThinking, messages, settings, speak]
   );
+
+  const handleAbortChat = useCallback(() => {
+    window.ultron?.abortChat();
+    setIsThinking(false);
+    setStreamingText('');
+  }, []);
 
   const handleToggleVoice = useCallback(() => {
     if (isListening) {
@@ -212,7 +234,7 @@ export function App() {
   if (mode === 'orb') {
     return (
       <OrbView
-        isThinking={isThinking}
+        isThinking={isThinking || isTranscribing}
         isListening={isListening}
         isSpeaking={isSpeaking}
         ollamaOnline={ollamaOnline}
@@ -229,8 +251,10 @@ export function App() {
       ollamaOnline={ollamaOnline}
       models={models}
       isThinking={isThinking}
+      streamingText={streamingText}
       liveToolEvents={liveToolEvents}
       isListening={isListening}
+      isTranscribing={isTranscribing}
       isSpeaking={isSpeaking}
       interimTranscript={interimTranscript}
       voiceError={voiceError}
@@ -239,6 +263,7 @@ export function App() {
       onUpdateSettings={updateSettings}
       onRefreshModels={refreshOllama}
       onSendMessage={handleSendMessage}
+      onAbortChat={handleAbortChat}
       onToggleVoice={handleToggleVoice}
       onStopSpeaking={stopSpeaking}
       onCollapseToOrb={() => switchMode('orb')}

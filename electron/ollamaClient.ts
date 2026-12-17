@@ -276,13 +276,26 @@ interface OllamaApiMessage {
   }>;
 }
 
+let activeAbortController: AbortController | null = null;
+
+export function abortActiveChat() {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+}
+
 export async function runUltronChat(
   req: UltronChatRequest,
-  onToolEvent?: (event: ToolEvent) => void
+  onToolEvent?: (event: ToolEvent) => void,
+  onStreamChunk?: (chunk: string) => void
 ): Promise<UltronChatResponse> {
   const cleanUrl = req.baseUrl.replace(/\/+$/, '');
   const toolsExecuted: ToolEvent[] = [];
   let capturedImage: string | undefined;
+
+  abortActiveChat();
+  activeAbortController = new AbortController();
 
   const messages: OllamaApiMessage[] = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -300,7 +313,6 @@ export async function runUltronChat(
       capturedImage = shot.imageBase64;
       const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
       if (lastUserMsg) {
-        // If a separate vision model is specified and different from active model, pre-analyze
         if (req.visionModel && req.visionModel.trim() && req.visionModel !== req.model) {
           try {
             const desc = await describeImageWithVisionModel(
@@ -323,63 +335,111 @@ export async function runUltronChat(
   let useTools = req.enablePcControl;
   const maxSteps = 5;
 
-  for (let step = 0; step < maxSteps; step++) {
-    const body: Record<string, unknown> = {
-      model: req.model,
-      stream: false,
-      keep_alive: '15m',
-      options: { num_ctx: 4096 },
-      messages,
-    };
-    if (useTools) {
-      body.tools = OLLAMA_TOOLS;
-    }
-
-    const res = await fetch(`${cleanUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(90000),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      // Fallback if model doesn't support native tool calling
-      if (useTools && res.status === 400 && errText.toLowerCase().includes('tool')) {
-        useTools = false;
-        continue;
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      const body: Record<string, unknown> = {
+        model: req.model,
+        stream: true,
+        keep_alive: '15m',
+        options: { num_ctx: 4096 },
+        messages,
+      };
+      if (useTools) {
+        body.tools = OLLAMA_TOOLS;
       }
-      return {
-        reply: '',
-        toolsExecuted,
-        capturedImage,
-        error: `Ollama Error (${res.status}): ${errText}`,
+
+      const timeoutSignal = AbortSignal.timeout(120000);
+      const combinedSignal = AbortSignal.any([activeAbortController.signal, timeoutSignal]);
+
+      const res = await fetch(`${cleanUrl}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: combinedSignal,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text();
+        if (useTools && res.status === 400 && errText.toLowerCase().includes('tool')) {
+          useTools = false;
+          continue;
+        }
+        return {
+          reply: '',
+          toolsExecuted,
+          capturedImage,
+          error: `Ollama Error (${res.status}): ${errText}`,
+        };
+      }
+
+      if (!res.body) {
+        return {
+          reply: '',
+          toolsExecuted,
+          capturedImage,
+          error: 'Ollama tidak mengembalikan stream respons.',
+        };
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let fullContent = '';
+      let collectedToolCalls: NonNullable<OllamaApiMessage['tool_calls']> = [];
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const parsed = JSON.parse(trimmed) as {
+              message?: OllamaApiMessage;
+              error?: string;
+            };
+            if (parsed.error) {
+              return {
+                reply: fullContent,
+                toolsExecuted,
+                capturedImage,
+                error: `Ollama Error: ${parsed.error}`,
+              };
+            }
+            if (parsed.message?.content) {
+              fullContent += parsed.message.content;
+              onStreamChunk?.(fullContent);
+            }
+            if (parsed.message?.tool_calls?.length) {
+              collectedToolCalls = collectedToolCalls.concat(parsed.message.tool_calls);
+            }
+          } catch {
+            // ignore malformed partial line
+          }
+        }
+      }
+
+      const assistantMsg: OllamaApiMessage = {
+        role: 'assistant',
+        content: fullContent,
+        ...(collectedToolCalls.length ? { tool_calls: collectedToolCalls } : {}),
       };
-    }
+      messages.push(assistantMsg);
 
-    const data = (await res.json()) as {
-      message?: OllamaApiMessage;
-    };
+      if (collectedToolCalls.length === 0) {
+        return {
+          reply: fullContent || '(Selesai)',
+          toolsExecuted,
+          capturedImage,
+        };
+      }
 
-    const assistantMsg = data.message;
-    if (!assistantMsg) {
-      return {
-        reply: 'Maaf, tidak ada respons dari model Ollama.',
-        toolsExecuted,
-        capturedImage,
-      };
-    }
-
-    messages.push(assistantMsg);
-
-    const toolCalls = assistantMsg.tool_calls;
-    if (!toolCalls || toolCalls.length === 0) {
-      return {
-        reply: assistantMsg.content || '(Selesai)',
-        toolsExecuted,
-        capturedImage,
-      };
-    }
+      const toolCalls = collectedToolCalls;
 
     // Execute each tool requested by the model
     for (const tc of toolCalls) {
@@ -423,10 +483,26 @@ export async function runUltronChat(
     }
   }
 
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
-  return {
-    reply: lastAssistant?.content || 'Perintah telah dijalankan.',
-    toolsExecuted,
-    capturedImage,
-  };
+    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+    return {
+      reply: lastAssistant?.content || 'Perintah telah dijalankan.',
+      toolsExecuted,
+      capturedImage,
+    };
+  } catch (err: unknown) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+    return {
+      reply: '',
+      toolsExecuted,
+      capturedImage,
+      error: isTimeout
+        ? 'Waktu habis (timeout) menunggu Ollama. Coba pakai model yang lebih ringan seperti qwen2.5:3b.'
+        : isAbort
+          ? 'Permintaan dibatalkan.'
+          : `Gagal terhubung ke Ollama: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  } finally {
+    activeAbortController = null;
+  }
 }

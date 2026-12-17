@@ -1,32 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-interface SpeechRecognitionEventLike {
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      0: { transcript: string };
-    };
-  };
-}
-
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
+async function blobTo16kFloat32(blob: Blob): Promise<Float32Array> {
+  const arrayBuffer = await blob.arrayBuffer();
+  const audioCtx = new AudioContext({ sampleRate: 16000 });
+  try {
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+    const channelData = decoded.getChannelData(0);
+    if (decoded.sampleRate === 16000) {
+      return new Float32Array(channelData);
+    }
+    const offlineCtx = new OfflineAudioContext(
+      1,
+      Math.ceil(decoded.duration * 16000),
+      16000
+    );
+    const source = offlineCtx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offlineCtx.destination);
+    source.start(0);
+    const rendered = await offlineCtx.startRendering();
+    return rendered.getChannelData(0);
+  } finally {
+    await audioCtx.close();
+  }
 }
 
 export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
   const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const workerRef = useRef<Worker | null>(null);
+  const onTranscriptRef = useRef<((text: string) => void) | null>(null);
+
+  const getWorker = useCallback(() => {
+    if (!workerRef.current) {
+      workerRef.current = new Worker(
+        new URL('../workers/whisperWorker.ts', import.meta.url),
+        { type: 'module' }
+      );
+    }
+    return workerRef.current;
+  }, []);
 
   const stopSpeaking = useCallback(() => {
     if ('speechSynthesis' in window) {
@@ -40,7 +60,6 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
       if (!ttsEnabled || !('speechSynthesis' in window) || !text.trim()) return;
       window.speechSynthesis.cancel();
 
-      // Strip markdown symbols so TTS sounds natural
       const cleanText = text
         .replace(/```[\s\S]*?```/g, 'kode program.')
         .replace(/[*_`#>]/g, '')
@@ -49,7 +68,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
       const utterance = new SpeechSynthesisUtterance(cleanText);
       utterance.lang = lang;
       utterance.rate = 1.05;
-      utterance.pitch = 0.92; // Slightly deeper Jarvis/Ultron tone
+      utterance.pitch = 0.92;
 
       const voices = window.speechSynthesis.getVoices();
       const matchedVoice =
@@ -68,94 +87,113 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
     [lang, ttsEnabled]
   );
 
-  const startListening = useCallback(
-    (onFinalTranscript: (text: string) => void) => {
-      setVoiceError(null);
-      const win = window as unknown as {
-        SpeechRecognition?: new () => SpeechRecognitionLike;
-        webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-      };
-      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-
-      if (!SpeechRec) {
-        setVoiceError('Browser/Electron tidak mendukung SpeechRecognition.');
-        return;
-      }
-
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-
-      stopSpeaking();
-
-      const recognition = new SpeechRec();
-      recognition.lang = lang;
-      recognition.continuous = false;
-      recognition.interimResults = true;
-
-      recognition.onresult = (event) => {
-        let interim = '';
-        let finalText = '';
-        for (let i = 0; i < event.results.length; i++) {
-          const result = event.results[i];
-          if (result.isFinal) {
-            finalText += result[0].transcript;
-          } else {
-            interim += result[0].transcript;
-          }
-        }
-        setInterimTranscript(interim);
-        if (finalText.trim()) {
-          setInterimTranscript('');
-          setIsListening(false);
-          onFinalTranscript(finalText.trim());
-        }
-      };
-
-      recognition.onerror = (event) => {
-        setIsListening(false);
-        setInterimTranscript('');
-        if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          setVoiceError(`Mic error: ${event.error}`);
-        }
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        setInterimTranscript('');
-      };
-
-      recognitionRef.current = recognition;
-      setIsListening(true);
-      recognition.start();
-    },
-    [lang, stopSpeaking]
-  );
-
   const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
     }
     setIsListening(false);
-    setInterimTranscript('');
   }, []);
+
+  const startListening = useCallback(
+    async (onFinalTranscript: (text: string) => void) => {
+      setVoiceError(null);
+      stopSpeaking();
+      onTranscriptRef.current = onFinalTranscript;
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        streamRef.current = stream;
+        chunksRef.current = [];
+
+        const recorder = new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) {
+            chunksRef.current.push(e.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          streamRef.current = null;
+          setIsListening(false);
+
+          const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+          if (blob.size < 1000) {
+            setInterimTranscript('');
+            return;
+          }
+
+          setIsTranscribing(true);
+          setInterimTranscript('Memproses suara (lokal)...');
+
+          try {
+            const float32Audio = await blobTo16kFloat32(blob);
+            const worker = getWorker();
+
+            worker.onmessage = (msg) => {
+              const data = msg.data as {
+                type: string;
+                status?: string;
+                text?: string;
+                error?: string;
+              };
+              if (data.type === 'status') {
+                if (data.status === 'loading') {
+                  setInterimTranscript('Mengunduh model suara lokal (~40MB, sekali saja)...');
+                } else if (data.status === 'transcribing') {
+                  setInterimTranscript('Mengubah suara ke teks...');
+                }
+              } else if (data.type === 'result') {
+                setIsTranscribing(false);
+                setInterimTranscript('');
+                const text = (data.text || '').trim();
+                if (text && onTranscriptRef.current) {
+                  onTranscriptRef.current(text);
+                } else if (!text) {
+                  setVoiceError('Suara tidak terdengar jelas, coba lagi.');
+                }
+              } else if (data.type === 'error') {
+                setIsTranscribing(false);
+                setInterimTranscript('');
+                setVoiceError(`Error transkripsi: ${data.error}`);
+              }
+            };
+
+            worker.postMessage({
+              audio: float32Audio,
+              language: lang === 'id-ID' ? 'indonesian' : 'english',
+            });
+          } catch (err: unknown) {
+            setIsTranscribing(false);
+            setInterimTranscript('');
+            setVoiceError(
+              `Gagal memproses audio: ${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        };
+
+        recorder.start();
+        setIsListening(true);
+        setInterimTranscript('Merekam... klik mic lagi untuk kirim');
+      } catch (err: unknown) {
+        setIsListening(false);
+        setVoiceError(
+          `Tidak bisa mengakses mikrofon: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    },
+    [getWorker, lang, stopSpeaking]
+  );
 
   useEffect(() => {
     return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // ignore
-        }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (workerRef.current) {
+        workerRef.current.terminate();
       }
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -165,6 +203,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
 
   return {
     isListening,
+    isTranscribing,
     isSpeaking,
     interimTranscript,
     voiceError,

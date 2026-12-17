@@ -11,7 +11,7 @@ import {
   nativeImage,
 } from 'electron';
 import { captureScreen, getSystemStats } from './pcControl';
-import { checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
+import { abortActiveChat, checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
 import type { UltronChatRequest } from './preload';
 
 let mainWindow: BrowserWindow | null = null;
@@ -188,9 +188,20 @@ ipcMain.handle('ollama:models', async (_event, baseUrl: string) => {
 });
 
 ipcMain.handle('ollama:chat', async (event, req: UltronChatRequest) => {
-  return runUltronChat(req, (toolEvent) => {
-    event.sender.send('ultron:tool-event', toolEvent);
-  });
+  return runUltronChat(
+    req,
+    (toolEvent) => {
+      event.sender.send('ultron:tool-event', toolEvent);
+    },
+    (chunk) => {
+      event.sender.send('ultron:chat-stream', chunk);
+    }
+  );
+});
+
+ipcMain.handle('ollama:abort', () => {
+  abortActiveChat();
+  return true;
 });
 
 ipcMain.handle('pc:capture-screen', async () => {

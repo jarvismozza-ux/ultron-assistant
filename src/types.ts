@@ -44,8 +44,10 @@ export interface UltronBridge {
     capturedImage?: string;
     error?: string;
   }>;
+  abortChat: () => Promise<boolean>;
   captureScreen: () => Promise<{ success: boolean; output: string; imageBase64?: string }>;
   getSystemStats: () => Promise<{ success: boolean; output: string }>;
+  onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
   onGlobalShortcut: (cb: () => void) => () => void;
 }

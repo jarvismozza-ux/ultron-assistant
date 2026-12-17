@@ -27,8 +27,10 @@ interface HudPanelProps {
   ollamaOnline: boolean;
   models: string[];
   isThinking: boolean;
+  streamingText: string;
   liveToolEvents: ToolEvent[];
   isListening: boolean;
+  isTranscribing: boolean;
   isSpeaking: boolean;
   interimTranscript: string;
   voiceError: string | null;
@@ -37,6 +39,7 @@ interface HudPanelProps {
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
   onRefreshModels: () => void;
   onSendMessage: (text: string, forceAttachScreen?: boolean) => void;
+  onAbortChat: () => void;
   onToggleVoice: () => void;
   onStopSpeaking: () => void;
   onCollapseToOrb: () => void;
@@ -50,8 +53,10 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   ollamaOnline,
   models,
   isThinking,
+  streamingText,
   liveToolEvents,
   isListening,
+  isTranscribing,
   isSpeaking,
   interimTranscript,
   voiceError,
@@ -60,6 +65,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   onUpdateSettings,
   onRefreshModels,
   onSendMessage,
+  onAbortChat,
   onToggleVoice,
   onStopSpeaking,
   onCollapseToOrb,
@@ -389,9 +395,22 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 <span>Menjalankan {t.name}...</span>
               </div>
             ))}
-            <div className="px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
-              <span>ULTRON sedang memproses...</span>
+            <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-zinc-900 border border-zinc-800 text-xs text-zinc-100">
+              {streamingText ? (
+                <div className="whitespace-pre-wrap break-words">{streamingText}</div>
+              ) : (
+                <div className="flex items-center gap-2 text-zinc-400">
+                  <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
+                  <span>ULTRON sedang memproses...</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onAbortChat}
+                className="mt-2 text-[10px] text-red-400 hover:text-red-300 underline"
+              >
+                Batalkan
+              </button>
             </div>
           </div>
         )}
@@ -400,7 +419,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       </div>
 
       {/* Voice / Interim Status Bar */}
-      {(isListening || voiceError) && (
+      {(isListening || isTranscribing || voiceError) && (
         <div
           className={`px-3.5 py-1.5 text-[11px] border-t flex items-center justify-between ${
             voiceError
@@ -410,7 +429,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         >
           <span className="truncate">
             {voiceError ||
-              (interimTranscript ? `🎙️ "${interimTranscript}"` : '🎙️ Mendengarkan perintah suara...')}
+              (interimTranscript
+                ? `🎙️ ${interimTranscript}`
+                : '🎙️ Merekam suara... klik mic lagi untuk kirim')}
           </span>
         </div>
       )}
