@@ -47,6 +47,7 @@ export interface UltronBridge {
   abortChat: () => Promise<boolean>;
   captureScreen: () => Promise<{ success: boolean; output: string; imageBase64?: string }>;
   getSystemStats: () => Promise<{ success: boolean; output: string }>;
+  speakNeural: (text: string, lang: 'id-ID' | 'en-US') => Promise<string | null>;
   onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
   onGlobalShortcut: (cb: () => void) => () => void;

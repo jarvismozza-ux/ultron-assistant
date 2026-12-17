@@ -13,7 +13,8 @@ import {
 } from './pcControl';
 import type { ChatMessagePayload, ToolEvent, UltronChatRequest, UltronChatResponse } from './preload';
 
-const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI lokal ala Jarvis di PC Windows. Jawab ringkas dalam Bahasa Indonesia. Gunakan tool jika pengguna meminta aksi PC (buka app, putar musik, kontrol media, cari web, PowerShell, clipboard, status PC, lihat layar).`;
+const SYSTEM_PROMPT = `Kamu ULTRON, asisten AI lokal ala Jarvis di PC Windows. Jawab ringkas dan natural dalam Bahasa Indonesia.
+ATURAN WAJIB: Jika pengguna meminta aksi PC (putar lagu/musik, buka YouTube/website/aplikasi, cari di Google/YouTube, kontrol volume/media, PowerShell, clipboard, status PC, atau lihat/baca layar), WAJIB panggil tool yang sesuai SEKARANG. Jangan hanya menjawab teks tanpa memanggil tool!`;
 
 const OLLAMA_TOOLS = [
   {
@@ -432,6 +433,21 @@ export async function runUltronChat(
       messages.push(assistantMsg);
 
       if (collectedToolCalls.length === 0) {
+        if (req.enablePcControl && toolsExecuted.length === 0) {
+          const lastUserText =
+            [...req.messages].reverse().find((m) => m.role === 'user')?.content?.trim() || '';
+          const fallback = await tryIntentFallback(
+            lastUserText,
+            cleanUrl,
+            req.model,
+            req.visionModel,
+            onToolEvent
+          );
+          if (fallback) {
+            toolsExecuted.push(fallback.event);
+            if (fallback.imageBase64) capturedImage = fallback.imageBase64;
+          }
+        }
         return {
           reply: fullContent || '(Selesai)',
           toolsExecuted,
@@ -506,3 +522,87 @@ export async function runUltronChat(
     activeAbortController = null;
   }
 }
+
+async function tryIntentFallback(
+  userText: string,
+  baseUrl: string,
+  activeModel: string,
+  visionModel?: string,
+  onToolEvent?: (event: ToolEvent) => void
+): Promise<{ event: ToolEvent; imageBase64?: string } | null> {
+  const lower = userText.toLowerCase().trim();
+  if (!lower) return null;
+
+  let fnName: string | null = null;
+  let fnArgs: Record<string, unknown> = {};
+
+  const musicMatch = lower.match(
+    /(?:putar|putarin|setel|mainkan|play|dengar|dengerin)\s+(?:lagu|musik|video|youtube)?\s*(.+)/i
+  );
+  const ytOpenMatch = lower.match(/(?:buka|bukain|open)\s+youtube(?:\s+(.+))?/i);
+  const appMatch = lower.match(
+    /(?:buka|bukain|open)\s+(chrome|google chrome|edge|spotify|notepad|kalkulator|calculator|calc|vscode|vs code|explorer|cmd|terminal|powershell|whatsapp|discord|settings|pengaturan)/i
+  );
+  const searchMatch = lower.match(/(?:cari|carikan|search|googling)\s+(.+)/i);
+
+  if (musicMatch && musicMatch[1]) {
+    const query = musicMatch[1]
+      .replace(/\b(di youtube|di spotify|dong|tolong|ya|plis|please)\b/gi, '')
+      .trim();
+    if (query) {
+      fnName = 'play_music';
+      fnArgs = {
+        query,
+        platform: lower.includes('spotify') ? 'spotify' : 'youtube',
+      };
+    }
+  } else if (ytOpenMatch) {
+    const query = (ytOpenMatch[1] || '')
+      .replace(/\b(dong|tolong|ya|dan putar|putar)\b/gi, '')
+      .trim();
+    if (query) {
+      fnName = 'play_music';
+      fnArgs = { query, platform: 'youtube' };
+    } else {
+      fnName = 'open_url';
+      fnArgs = { url: 'https://www.youtube.com' };
+    }
+  } else if (appMatch && appMatch[1]) {
+    fnName = 'open_app';
+    fnArgs = { app_name: appMatch[1] };
+  } else if (searchMatch && searchMatch[1]) {
+    fnName = 'search_web';
+    fnArgs = {
+      query: searchMatch[1].replace(/\b(di google|di youtube|dong|tolong)\b/gi, '').trim(),
+      engine: lower.includes('youtube') ? 'youtube' : 'google',
+    };
+  } else if (/(pause|jeda|stop lagu|berhenti lagu)/i.test(lower)) {
+    fnName = 'media_control';
+    fnArgs = { action: 'play_pause' };
+  } else if (/(lagu selanjutnya|next lagu|next track)/i.test(lower)) {
+    fnName = 'media_control';
+    fnArgs = { action: 'next' };
+  } else if (/(besarin|naikkan|kencangkan)\s+(suara|volume)/i.test(lower)) {
+    fnName = 'media_control';
+    fnArgs = { action: 'volume_up' };
+  } else if (/(kecilin|kecilkan|turunkan)\s+(suara|volume)/i.test(lower)) {
+    fnName = 'media_control';
+    fnArgs = { action: 'volume_down' };
+  } else if (/(mute|bisukan)\s*(suara|volume)?/i.test(lower)) {
+    fnName = 'media_control';
+    fnArgs = { action: 'mute' };
+  }
+
+  if (!fnName) return null;
+
+  const result = await executeTool(fnName, fnArgs, baseUrl, activeModel, visionModel);
+  const event: ToolEvent = {
+    name: fnName,
+    args: fnArgs,
+    output: result.output,
+    success: result.success,
+  };
+  onToolEvent?.(event);
+  return { event, imageBase64: result.imageBase64 };
+}
+

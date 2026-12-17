@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('ultron', {
 
   captureScreen: () => ipcRenderer.invoke('pc:capture-screen'),
   getSystemStats: () => ipcRenderer.invoke('pc:system-stats'),
+  speakNeural: (text: string, lang: 'id-ID' | 'en-US'): Promise<string | null> =>
+    ipcRenderer.invoke('tts:speak', text, lang),
 
   onChatStream: (callback: (chunk: string) => void) => {
     const listener = (_: Electron.IpcRendererEvent, chunk: string) => callback(chunk);

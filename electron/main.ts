@@ -12,6 +12,7 @@ import {
 } from 'electron';
 import { captureScreen, getSystemStats } from './pcControl';
 import { abortActiveChat, checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
+import { synthesizeNeuralSpeech } from './ttsService';
 import type { UltronChatRequest } from './preload';
 
 let mainWindow: BrowserWindow | null = null;
@@ -210,4 +211,8 @@ ipcMain.handle('pc:capture-screen', async () => {
 
 ipcMain.handle('pc:system-stats', async () => {
   return getSystemStats();
+});
+
+ipcMain.handle('tts:speak', async (_event, text: string, lang: 'id-ID' | 'en-US') => {
+  return synthesizeNeuralSpeech(text, lang);
 });

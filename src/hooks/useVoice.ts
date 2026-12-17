@@ -37,6 +37,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
   const chunksRef = useRef<Blob[]>([]);
   const workerRef = useRef<Worker | null>(null);
   const onTranscriptRef = useRef<((text: string) => void) | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const getWorker = useCallback(() => {
     if (!workerRef.current) {
@@ -49,6 +50,11 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -56,14 +62,47 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
   }, []);
 
   const speak = useCallback(
-    (text: string) => {
-      if (!ttsEnabled || !('speechSynthesis' in window) || !text.trim()) return;
-      window.speechSynthesis.cancel();
+    async (text: string) => {
+      if (!ttsEnabled || !text.trim()) return;
+      stopSpeaking();
 
       const cleanText = text
         .replace(/```[\s\S]*?```/g, 'kode program.')
         .replace(/[*_`#>]/g, '')
-        .replace(/\n+/g, '. ');
+        .replace(/\n+/g, '. ')
+        .trim();
+
+      if (!cleanText) return;
+
+      // Try natural Neural TTS (id-ID-ArdiNeural / en-US-AndrewNeural)
+      if (window.ultron?.speakNeural) {
+        try {
+          setIsSpeaking(true);
+          const mp3Base64 = await window.ultron.speakNeural(cleanText, lang);
+          if (mp3Base64) {
+            const audio = new Audio(`data:audio/mp3;base64,${mp3Base64}`);
+            audioRef.current = audio;
+            audio.onended = () => {
+              setIsSpeaking(false);
+              audioRef.current = null;
+            };
+            audio.onerror = () => {
+              setIsSpeaking(false);
+              audioRef.current = null;
+            };
+            await audio.play();
+            return;
+          }
+        } catch {
+          // fallback to Web Speech API
+        }
+      }
+
+      // Offline fallback: Web Speech API
+      if (!('speechSynthesis' in window)) {
+        setIsSpeaking(false);
+        return;
+      }
 
       const utterance = new SpeechSynthesisUtterance(cleanText);
       utterance.lang = lang;
@@ -84,7 +123,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
 
       window.speechSynthesis.speak(utterance);
     },
-    [lang, ttsEnabled]
+    [lang, stopSpeaking, ttsEnabled]
   );
 
   const stopListening = useCallback(() => {
