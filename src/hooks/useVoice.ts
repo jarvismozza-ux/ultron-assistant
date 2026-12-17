@@ -38,6 +38,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
   const workerRef = useRef<Worker | null>(null);
   const onTranscriptRef = useRef<((text: string) => void) | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakSessionRef = useRef(0);
 
   const getWorker = useCallback(() => {
     if (!workerRef.current) {
@@ -55,6 +56,7 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
+    speakSessionRef.current += 1;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -65,34 +67,65 @@ export function useVoice(lang: 'id-ID' | 'en-US', ttsEnabled: boolean) {
     async (text: string) => {
       if (!ttsEnabled || !text.trim()) return;
       stopSpeaking();
+      const sessionId = speakSessionRef.current;
 
       const cleanText = text
         .replace(/```[\s\S]*?```/g, 'kode program.')
         .replace(/[*_`#>]/g, '')
         .replace(/\n+/g, '. ')
+        .replace(/\s+/g, ' ')
         .trim();
 
       if (!cleanText) return;
 
-      // Try natural Neural TTS (id-ID-ArdiNeural / en-US-AndrewNeural)
+      // Try natural Neural TTS (id-ID-ArdiNeural / en-US-AndrewNeural) with sentence pipelining
       if (window.ultron?.speakNeural) {
         try {
           setIsSpeaking(true);
-          const mp3Base64 = await window.ultron.speakNeural(cleanText, lang);
-          if (mp3Base64) {
-            const audio = new Audio(`data:audio/mp3;base64,${mp3Base64}`);
-            audioRef.current = audio;
-            audio.onended = () => {
-              setIsSpeaking(false);
-              audioRef.current = null;
-            };
-            audio.onerror = () => {
-              setIsSpeaking(false);
-              audioRef.current = null;
-            };
-            await audio.play();
-            return;
+          const rawSentences = cleanText
+            .split(/(?<=[.!?])\s+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const chunks = rawSentences.length > 0 ? rawSentences.slice(0, 4) : [cleanText];
+
+          // Pre-fetch sentence 0 immediately, and start fetching sentence 1 in parallel
+          let nextPromise: Promise<string | null> | null = window.ultron.speakNeural(chunks[0], lang);
+
+          for (let i = 0; i < chunks.length; i++) {
+            if (speakSessionRef.current !== sessionId) return;
+            const currentPromise = nextPromise;
+            nextPromise =
+              i + 1 < chunks.length
+                ? window.ultron.speakNeural(chunks[i + 1], lang)
+                : null;
+
+            const mp3Base64 = currentPromise ? await currentPromise : null;
+            if (speakSessionRef.current !== sessionId) return;
+
+            if (!mp3Base64) {
+              if (i === 0) break; // fallback to Web Speech API
+              continue;
+            }
+
+            await new Promise<void>((resolve) => {
+              const audio = new Audio(`data:audio/mp3;base64,${mp3Base64}`);
+              audioRef.current = audio;
+              audio.onended = () => {
+                audioRef.current = null;
+                resolve();
+              };
+              audio.onerror = () => {
+                audioRef.current = null;
+                resolve();
+              };
+              audio.play().catch(() => resolve());
+            });
           }
+
+          if (speakSessionRef.current === sessionId) {
+            setIsSpeaking(false);
+          }
+          return;
         } catch {
           // fallback to Web Speech API
         }

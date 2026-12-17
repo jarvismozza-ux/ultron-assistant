@@ -12,7 +12,7 @@ import {
 } from 'electron';
 import { captureScreen, getSystemStats } from './pcControl';
 import { abortActiveChat, checkOllamaStatus, listOllamaModels, runUltronChat } from './ollamaClient';
-import { synthesizeNeuralSpeech } from './ttsService';
+import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
 import type { UltronChatRequest } from './preload';
 
 let mainWindow: BrowserWindow | null = null;
@@ -141,6 +141,7 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+  warmUpTts();
 
   globalShortcut.register('Alt+U', () => {
     toggleVisibilityOrMode();
