@@ -68,7 +68,10 @@ export async function runOpenAIChat(
     [...req.messages].reverse().find((m) => m.role === 'user')?.content || '';
   const wantsScreen =
     req.attachScreen ||
-    /(lihat|baca|cek|pantau|jelaskan|apa ini)\s+(layar|screen|pencarian)/i.test(lastUserRawText);
+    (/(layar|screen|screenshot|tampilan|monitor|pencarian)/i.test(lastUserRawText) &&
+      /(lihat|liat|lihatin|baca|bacain|cek|pantau|jelaskan|tampil|buka apa|ada apa|live)/i.test(
+        lastUserRawText
+      ));
 
   // Screen Awareness attachment
   if (wantsScreen) {
@@ -328,7 +331,10 @@ export async function runGeminiChat(
     [...req.messages].reverse().find((m) => m.role === 'user')?.content || '';
   const wantsScreenGemini =
     req.attachScreen ||
-    /(lihat|baca|cek|pantau|jelaskan|apa ini)\s+(layar|screen|pencarian)/i.test(lastUserRawGemini);
+    (/(layar|screen|screenshot|tampilan|monitor|pencarian)/i.test(lastUserRawGemini) &&
+      /(lihat|liat|lihatin|baca|bacain|cek|pantau|jelaskan|tampil|buka apa|ada apa|live)/i.test(
+        lastUserRawGemini
+      ));
 
   if (wantsScreenGemini) {
     const shot = await captureScreen();

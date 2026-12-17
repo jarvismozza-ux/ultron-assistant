@@ -7,6 +7,7 @@ import {
   openUrl,
   playMusic,
   runPowershell,
+  searchLocalFiles,
   searchWeb,
   setClipboardText,
   ToolResult,
@@ -54,6 +55,18 @@ const OLLAMA_TOOLS = [
           query: { type: 'string' },
           engine: { type: 'string', enum: ['google', 'youtube', 'bing'] },
         },
+        required: ['query'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_files',
+      description: 'Cari file atau folder lokal di PC Windows dan buka File Explorer.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string' } },
         required: ['query'],
       },
     },
@@ -230,6 +243,8 @@ async function executeTool(
       );
     case 'run_powershell':
       return runPowershell(String(args.command || ''));
+    case 'search_files':
+      return searchLocalFiles(String(args.query || ''), true);
     case 'get_clipboard':
       return getClipboardText();
     case 'set_clipboard':
@@ -683,12 +698,33 @@ async function tryIntentFallback(
       fnArgs = { app_name: target };
     }
   } else if (searchMatch && searchMatch[1]) {
-    fnName = 'search_web';
-    fnArgs = {
-      query: searchMatch[1].replace(/\b(di google|di youtube|dong|tolong)\b/gi, '').trim(),
-      engine: lower.includes('youtube') ? 'youtube' : 'google',
-    };
-  } else if (/(lihat|baca|cek|pantau)\s+(layar|screen|pencarian)/i.test(lower)) {
+    const rawQ = searchMatch[1];
+    const isLocalFileSearch =
+      /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?)\b/i.test(
+        lower
+      );
+    if (isLocalFileSearch) {
+      const fileQuery = rawQ
+        .replace(
+          /\b(file|folder|dokumen|di file explorer|di explorer|file explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|dong|tolong|saya|ku|yg|yang|bernama|namanya)\b/gi,
+          ''
+        )
+        .trim();
+      if (fileQuery) {
+        fnName = 'search_files';
+        fnArgs = { query: fileQuery };
+      }
+    } else {
+      fnName = 'search_web';
+      fnArgs = {
+        query: rawQ.replace(/\b(di google|di youtube|dong|tolong)\b/gi, '').trim(),
+        engine: lower.includes('youtube') ? 'youtube' : 'google',
+      };
+    }
+  } else if (
+    /(layar|screen|screenshot|tampilan|monitor|pencarian)/i.test(lower) &&
+    /(lihat|liat|lihatin|baca|bacain|cek|pantau|jelaskan|tampil|buka apa|ada apa|live)/i.test(lower)
+  ) {
     fnName = 'capture_screen';
     fnArgs = { question: userText };
   } else if (/(cek|status|info)\s+(pc|cpu|ram|komputer|laptop|sistem)/i.test(lower)) {
@@ -746,6 +782,8 @@ function buildInstantReply(event: ToolEvent): string {
       const q = String(event.args.query || 'lagu');
       return `Gas Bos, langsung aku puterin "${q}" buat nemenin kamu!`;
     }
+    case 'search_files':
+      return `Beres Bos! ${event.output}`;
     case 'search_web': {
       const q = String(event.args.query || '');
       return `Udah aku cariin "${q}" di browser, silakan dicek Bos!`;

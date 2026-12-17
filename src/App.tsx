@@ -39,6 +39,7 @@ export function App() {
   const [streamingText, setStreamingText] = useState('');
   const [liveToolEvents, setLiveToolEvents] = useState<ToolEvent[]>([]);
   const [attachScreen, setAttachScreen] = useState(false);
+  const [liveScreen, setLiveScreen] = useState(false);
 
   const {
     isListening,
@@ -185,7 +186,7 @@ export function App() {
           visionModel: settings.visionModel,
           apiKey: activeApiKey,
           enablePcControl: settings.enablePcControl,
-          attachScreen: shouldAttachScreen,
+          attachScreen: shouldAttachScreen || liveScreen,
           messages: nextHistory.slice(-6).map((m) => ({
             role: m.role,
             content: m.content,
@@ -285,7 +286,9 @@ export function App() {
       interimTranscript={interimTranscript}
       voiceError={voiceError}
       attachScreen={attachScreen}
+      liveScreen={liveScreen}
       onToggleAttachScreen={() => setAttachScreen((v) => !v)}
+      onToggleLiveScreen={() => setLiveScreen((v) => !v)}
       onUpdateSettings={updateSettings}
       onRefreshModels={refreshOllama}
       onSendMessage={handleSendMessage}

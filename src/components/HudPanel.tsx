@@ -35,7 +35,9 @@ interface HudPanelProps {
   interimTranscript: string;
   voiceError: string | null;
   attachScreen: boolean;
+  liveScreen: boolean;
   onToggleAttachScreen: () => void;
+  onToggleLiveScreen: () => void;
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
   onRefreshModels: () => void;
   onSendMessage: (text: string, forceAttachScreen?: boolean) => void;
@@ -61,7 +63,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   interimTranscript,
   voiceError,
   attachScreen,
+  liveScreen,
   onToggleAttachScreen,
+  onToggleLiveScreen,
   onUpdateSettings,
   onRefreshModels,
   onSendMessage,
@@ -394,6 +398,22 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         >
           <Eye className="w-3 h-3" />
           <span>Baca Layar</span>
+        </button>
+        <button
+          onClick={onToggleLiveScreen}
+          title="Jika aktif, ULTRON otomatis melihat layar kamu di setiap chat/suara"
+          className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] transition-colors ${
+            liveScreen
+              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)]'
+              : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-700/80 text-zinc-400'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              liveScreen ? 'bg-emerald-400 animate-ping' : 'bg-zinc-500'
+            }`}
+          />
+          <span>Live Layar</span>
         </button>
         <button
           onClick={() => onSendMessage('Putarkan lagu santai di YouTube')}

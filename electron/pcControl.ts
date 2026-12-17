@@ -333,3 +333,66 @@ export async function captureScreen(): Promise<ToolResult> {
     return { success: false, output: `Gagal mengambil screenshot layar: ${msg}` };
   }
 }
+
+export async function searchLocalFiles(query: string, openInExplorer = true): Promise<ToolResult> {
+  const cleanQuery = query.trim().replace(/"/g, '');
+  if (!cleanQuery) {
+    return { success: false, output: 'Nama file atau folder yang dicari masih kosong.' };
+  }
+
+  try {
+    if (isWindows) {
+      const psScript = `
+$q = "${cleanQuery}"
+$roots = @(
+  [Environment]::GetFolderPath('Desktop'),
+  [Environment]::GetFolderPath('MyDocuments'),
+  "$env:USERPROFILE\\Downloads",
+  [Environment]::GetFolderPath('MyPictures'),
+  [Environment]::GetFolderPath('MyVideos'),
+  [Environment]::GetFolderPath('MyMusic'),
+  "C:\\ultron"
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+
+$results = @()
+foreach ($r in $roots) {
+  $found = Get-ChildItem -Path $r -Recurse -Depth 4 -Filter "*$q*" -ErrorAction SilentlyContinue | Select-Object -First 6
+  if ($found) { $results += $found }
+  if ($results.Count -ge 8) { break }
+}
+
+if ($results.Count -eq 0) {
+  Write-Output "NOT_FOUND"
+  exit 0
+}
+
+$first = $results[0].FullName
+${openInExplorer ? 'Start-Process "explorer.exe" "/select,`"$first`""' : ''}
+$results | Select-Object -First 8 | ForEach-Object { $_.FullName }
+`;
+      const out = await runPowerShellRaw(psScript, 15000);
+      if (!out || out === 'NOT_FOUND') {
+        return {
+          success: false,
+          output: `File atau folder dengan nama "${cleanQuery}" tidak ditemukan di Desktop, Documents, Downloads, Pictures, Videos, atau Music.`,
+        };
+      }
+      return {
+        success: true,
+        output: `Ditemukan di PC (${openInExplorer ? 'File Explorer dibuka ke lokasi pertama' : ''}):\n${out}`,
+      };
+    }
+
+    const { stdout } = await execAsync(
+      `find ~ -maxdepth 4 -iname "*${cleanQuery}*" 2>/dev/null | head -n 8`,
+      { timeout: 10000 }
+    );
+    return {
+      success: Boolean(stdout.trim()),
+      output: stdout.trim() || `File "${cleanQuery}" tidak ditemukan.`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal mencari file: ${msg}` };
+  }
+}
