@@ -966,6 +966,7 @@ export async function readActiveScreen(): Promise<ScreenSnapshot> {
   }
 
   let tmpShotPng = '';
+  let tmpJsonOut = '';
   const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
 
   try {
@@ -1003,10 +1004,16 @@ export async function readActiveScreen(): Promise<ScreenSnapshot> {
       }
     }
 
+    tmpJsonOut = path.join(
+      os.tmpdir(),
+      `ultron_scr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.json`
+    );
     const safeShotPath = tmpShotPng.replace(/'/g, "''");
+    const safeJsonOutPath = tmpJsonOut.replace(/'/g, "''");
     const skipPid = process.pid;
 
     const psScript = `
+$outJsonPath = '${safeJsonOutPath}'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -1084,7 +1091,7 @@ $shotPath = '${safeShotPath}'
 $targetHwnd = [ScreenInspector]::FindTopNonUltronWindow($skipPid)
 
 if ($targetHwnd -eq [IntPtr]::Zero) {
-  @{
+  $emptyJson = @{
     hwnd = 0
     processName = ""
     windowTitle = ""
@@ -1093,6 +1100,7 @@ if ($targetHwnd -eq [IntPtr]::Zero) {
     uiaText = ""
     elements = @()
   } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText($outJsonPath, $emptyJson, [System.Text.Encoding]::UTF8)
   exit 0
 }
 
@@ -1320,7 +1328,7 @@ $uiaText = ($uiaSnippets -join " ").Trim()
 if ($uiaText.Length -gt 1800) { $uiaText = $uiaText.Substring(0, 1800) }
 if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
 
-@{
+$finalJson = @{
   hwnd = [long]$targetHwnd
   processName = $procName
   windowTitle = $winTitle
@@ -1329,10 +1337,20 @@ if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
   uiaText = $uiaText
   elements = @($elements)
 } | ConvertTo-Json -Depth 5 -Compress
+[System.IO.File]::WriteAllText($outJsonPath, $finalJson, [System.Text.Encoding]::UTF8)
 `;
 
-    const rawJson = await runPowerShellRaw(psScript, 15000);
-    if (!rawJson) {
+    const rawOut = await runPowerShellRaw(psScript, 15000);
+    let jsonStr = '';
+    if (tmpJsonOut) {
+      try {
+        jsonStr = (await fs.readFile(tmpJsonOut, 'utf8')).replace(/^\uFEFF/, '').trim();
+      } catch {
+        jsonStr = '';
+      }
+    }
+
+    if (!jsonStr) {
       return {
         success: false,
         hwnd: 0,
@@ -1343,12 +1361,12 @@ if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
         uiaText: '',
         combinedText: '',
         elements: [],
-        error: 'Tidak ada jendela aplikasi aktif yang terbaca di layar.',
+        error: rawOut
+          ? `Gagal membaca layar aktif: ${rawOut.slice(0, 260)}`
+          : 'Tidak ada jendela aplikasi aktif yang terbaca di layar.',
       };
     }
 
-    const jsonStart = rawJson.indexOf('{');
-    const jsonStr = jsonStart >= 0 ? rawJson.slice(jsonStart) : rawJson;
     const parsed = JSON.parse(jsonStr) as {
       hwnd?: number;
       processName?: string;
@@ -1419,6 +1437,9 @@ if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
   } finally {
     if (tmpShotPng) {
       await fs.unlink(tmpShotPng).catch(() => {});
+    }
+    if (tmpJsonOut) {
+      await fs.unlink(tmpJsonOut).catch(() => {});
     }
   }
 }
