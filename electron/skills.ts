@@ -302,8 +302,8 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
 
   // 3. Stop Background Music / Mute / Volume / Media
   if (
-    /\b(stop|matikan|matiin|berhenti|berhentiin|tutup|udahan|udah)\b/i.test(lower) &&
-    /\b(lagu|musik|audio|suara|nyanyi|youtube)\b/i.test(lower)
+    /\b(stop|matikan|matiin|dimatiin|dimatikan|berhenti|berhentiin|tutup|udahan|udah|off|diam)\b/i.test(lower) &&
+    /\b(lagu|lagunya|musik|musiknya|audio|suara|suaranya|nyanyi|nyanyian|youtube|pemutar)\b/i.test(lower)
   ) {
     return {
       skillId: 'stop_music',
