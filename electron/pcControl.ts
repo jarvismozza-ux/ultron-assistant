@@ -784,20 +784,18 @@ if (-not $proc) {
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
+$prevHwnd = [WinHelper]::GetForegroundWindow()
 $hwnd = $proc.MainWindowHandle
-# Keep ChatGPT strictly in background behind all windows (NEVER pop up on screen)
-if ([WinHelper]::IsIconic($hwnd)) {
-  [WinHelper]::ShowWindow($hwnd, 4) | Out-Null
-  [WinHelper]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013) | Out-Null
-  Start-Sleep -Milliseconds 350
-} else {
-  [WinHelper]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013) | Out-Null
-  Start-Sleep -Milliseconds 120
-}
+[WinHelper]::ShowWindow($hwnd, 3) | Out-Null
+[WinHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 380
 
 function Finish-VoiceClick($msg) {
-  Start-Sleep -Milliseconds 160
+  Start-Sleep -Milliseconds 150
   [WinHelper]::ShowWindow($hwnd, 6) | Out-Null
+  if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
+    [WinHelper]::SetForegroundWindow($prevHwnd) | Out-Null
+  }
   Write-Output $msg
   exit 0
 }
@@ -827,107 +825,154 @@ function Invoke-UiaElement($rootEl, $patternRegex, $excludeRegex) {
 try {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
 
-  # 3a. Ensure we are on 'Chat' (not Codex/Work) in background
+  # 3a. Ensure we are on 'Chat' (not Codex/Work)
   Invoke-UiaElement $root '^chat$' $null | Out-Null
   Start-Sleep -Milliseconds 120
 
-  # 3b. Click 'New chat' in background via UIA InvokePattern (zero coordinates)
-  Invoke-UiaElement $root '^new chat$|^obrolan baru$' $null | Out-Null
-  Start-Sleep -Milliseconds 400
-
-  # 3c. Pure element-based UIA InvokePattern for Voice button (zero coordinates, zero popup)
-  $voiceClicked = Invoke-UiaElement $root 'voice|use voice|start voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
-  if ($voiceClicked) {
-    Finish-VoiceClick "CLICKED_UIA:$voiceClicked"
+  # 3b. Click 'New chat' (or send Ctrl+Shift+O fallback)
+  $newChatClicked = Invoke-UiaElement $root '^new chat$|^obrolan baru$' $null
+  if (-not $newChatClicked) {
+    [System.Windows.Forms.SendKeys]::SendWait("^+o")
   }
+  Start-Sleep -Milliseconds 450
 } catch {}
 
-# 3d. Background PrintWindow + Template Matching + PostMessage (window-relative, zero popup, zero mouse move)
+# 3c. Proven AP2T-style Image Template Matching using assets/chatgpt_voice_btn.png
 if ($tplPath -and (Test-Path $tplPath)) {
   try {
-    $bmp = [WinHelper]::CaptureWindowBackground($hwnd)
-    if ($bmp -ne $null) {
-      $tpl = [System.Drawing.Bitmap]::FromFile($tplPath)
-      $winW = $bmp.Width
-      $winH = $bmp.Height
-      $xStart = [int]($winW * 0.25)
-      $xEnd   = [int]($winW * 0.95)
-      $yStart = [int]($winH * 0.20)
-      $yEnd   = [int]($winH * 0.85)
-      $match = [WinHelper]::FindTemplate($bmp, $tpl, $xStart, $yStart, $xEnd, $yEnd)
-      $tpl.Dispose()
-      $bmp.Dispose()
+    $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $rect = New-Object WinHelper+RECT
+    $hasRect = [WinHelper]::GetWindowRect($hwnd, [ref]$rect)
+    if ($hasRect -and ($rect.Right - $rect.Left) -gt 200 -and ($rect.Bottom - $rect.Top) -gt 200) {
+      $winLeft = [Math]::Max(0, $rect.Left)
+      $winTop = [Math]::Max(0, $rect.Top)
+      $winRight = [Math]::Min($screenBounds.Width, $rect.Right)
+      $winBottom = [Math]::Min($screenBounds.Height, $rect.Bottom)
+    } else {
+      $winLeft = 0; $winTop = 0; $winRight = $screenBounds.Width; $winBottom = $screenBounds.Height
+    }
 
-      if ($match -ne $null) {
-        [WinHelper]::SendBackgroundClick($hwnd, $match[0], $match[1])
-        Finish-VoiceClick "CLICKED_BG_TEMPLATE:$($match[0]),$($match[1])"
-      }
+    $winW = $winRight - $winLeft
+    $winH = $winBottom - $winTop
+    $bmp = New-Object System.Drawing.Bitmap($winW, $winH)
+    $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+    $gfx.CopyFromScreen($winLeft, $winTop, 0, 0, $bmp.Size)
+    $gfx.Dispose()
+
+    $tpl = [System.Drawing.Bitmap]::FromFile($tplPath)
+    $xStart = [int]($winW * 0.25)
+    $xEnd   = [int]($winW * 0.95)
+    $yStart = [int]($winH * 0.20)
+    $yEnd   = [int]($winH * 0.85)
+    $match = [WinHelper]::FindTemplate($bmp, $tpl, $xStart, $yStart, $xEnd, $yEnd)
+    $tpl.Dispose()
+    $bmp.Dispose()
+
+    if ($match -ne $null) {
+      $cx = $winLeft + $match[0]
+      $cy = $winTop + $match[1]
+      [WinHelper]::ClickAt($cx, $cy)
+      Finish-VoiceClick "CLICKED_TEMPLATE:$cx,$cy"
     }
   } catch {}
 }
 
-# 3e. Background UIA Mic neighbor -> SendBackgroundClick (window-relative)
+# 3d. Fallback: UIA Voice button or Mic neighbor
 try {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-  $rect = New-Object WinHelper+RECT
-  if ([WinHelper]::GetWindowRect($hwnd, [ref]$rect)) {
-    $btnCond = New-Object System.Windows.Automation.PropertyCondition(
-      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-      [System.Windows.Automation.ControlType]::Button
-    )
-    $allButtons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-    foreach ($b in $allButtons) {
-      $bName = ($b.Current.Name + " " + $b.Current.AutomationId).Trim().ToLower()
-      if ($bName -match 'dictate|microphone|\bmic\b') {
-        $micRect = $b.Current.BoundingRectangle
-        if (-not $micRect.IsEmpty -and $micRect.Width -gt 0 -and $micRect.Height -gt 0) {
-          $relX = [int](($micRect.Right + 22) - $rect.Left)
-          $relY = [int](($micRect.Top + ($micRect.Height / 2)) - $rect.Top)
-          [WinHelper]::SendBackgroundClick($hwnd, $relX, $relY)
-          Finish-VoiceClick "CLICKED_BG_MIC_NEIGHBOR:$relX,$relY"
-        }
+  $voiceClicked = Invoke-UiaElement $root 'voice|use voice|start voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
+  if ($voiceClicked) {
+    Finish-VoiceClick "CLICKED_UIA:$voiceClicked"
+  }
+
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $allButtons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  foreach ($b in $allButtons) {
+    $bName = ($b.Current.Name + " " + $b.Current.AutomationId).Trim().ToLower()
+    if ($bName -match 'dictate|microphone|\bmic\b') {
+      $micRect = $b.Current.BoundingRectangle
+      if (-not $micRect.IsEmpty -and $micRect.Width -gt 0 -and $micRect.Height -gt 0) {
+        $targetX = [int]($micRect.Right + 22)
+        $targetY = [int]($micRect.Top + ($micRect.Height / 2))
+        [WinHelper]::ClickAt($targetX, $targetY)
+        Finish-VoiceClick "CLICKED_MIC_NEIGHBOR:$targetX,$targetY"
       }
     }
   }
 } catch {}
 
-# 3f. Background PrintWindow blue-circle scan -> SendBackgroundClick
+# 3e. Fallback: DPI-aware blue-circle scan inside ChatGPT window
 try {
-  $bmp = [WinHelper]::CaptureWindowBackground($hwnd)
-  if ($bmp -ne $null) {
-    $winW = $bmp.Width
-    $winH = $bmp.Height
-    $xStart = [int]($winW * 0.35)
-    $xEnd   = [int]($winW * 0.92)
-    $yStart = [int]($winH * 0.25)
-    $yEnd   = [int]($winH * 0.80)
+  $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $rect = New-Object WinHelper+RECT
+  $hasRect = [WinHelper]::GetWindowRect($hwnd, [ref]$rect)
+  if ($hasRect -and ($rect.Right - $rect.Left) -gt 200 -and ($rect.Bottom - $rect.Top) -gt 200) {
+    $winLeft = [Math]::Max(0, $rect.Left)
+    $winTop = [Math]::Max(0, $rect.Top)
+    $winRight = [Math]::Min($screenBounds.Width, $rect.Right)
+    $winBottom = [Math]::Min($screenBounds.Height, $rect.Bottom)
+  } else {
+    $winLeft = 0; $winTop = 0; $winRight = $screenBounds.Width; $winBottom = $screenBounds.Height
+  }
 
-    $sumX = 0; $sumY = 0; $count = 0
-    for ($y = $yStart; $y -lt $yEnd; $y += 2) {
-      for ($x = $xStart; $x -lt $xEnd; $x += 2) {
-        $c = $bmp.GetPixel($x, $y)
-        if ($c.B -gt 170 -and $c.R -lt 110 -and ($c.B - $c.R) -gt 80) {
-          $sumX += $x
-          $sumY += $y
-          $count++
-        }
+  $winW = $winRight - $winLeft
+  $winH = $winBottom - $winTop
+  $bmp = New-Object System.Drawing.Bitmap($winW, $winH)
+  $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+  $gfx.CopyFromScreen($winLeft, $winTop, 0, 0, $bmp.Size)
+  $gfx.Dispose()
+
+  $xStart = [int]($winW * 0.35)
+  $xEnd   = [int]($winW * 0.92)
+  $yStart = [int]($winH * 0.25)
+  $yEnd   = [int]($winH * 0.80)
+
+  $sumX = 0; $sumY = 0; $count = 0
+  for ($y = $yStart; $y -lt $yEnd; $y += 2) {
+    for ($x = $xStart; $x -lt $xEnd; $x += 2) {
+      $c = $bmp.GetPixel($x, $y)
+      if ($c.B -gt 170 -and $c.R -lt 110 -and ($c.B - $c.R) -gt 80) {
+        $sumX += ($winLeft + $x)
+        $sumY += ($winTop + $y)
+        $count++
       }
     }
-    $bmp.Dispose()
+  }
+  $bmp.Dispose()
 
-    if ($count -ge 15) {
-      $cx = [int]($sumX / $count)
-      $cy = [int]($sumY / $count)
-      [WinHelper]::SendBackgroundClick($hwnd, $cx, $cy)
-      Finish-VoiceClick "CLICKED_BG_BLUE_BTN:$cx,$cy"
-    }
+  if ($count -ge 15) {
+    $cx = [int]($sumX / $count)
+    $cy = [int]($sumY / $count)
+    [WinHelper]::ClickAt($cx, $cy)
+    Finish-VoiceClick "CLICKED_BLUE_BTN:$cx,$cy"
   }
 } catch {}
 
-[WinHelper]::ShowWindow($hwnd, 6) | Out-Null
 Write-Output "FOCUSED_APP"
 `;
-    const out = await runPowerShellRaw(psScript, 15000);
+    const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+    for (const w of hiddenWins) {
+      w.setIgnoreMouseEvents(true);
+      w.setOpacity(0);
+    }
+    if (hiddenWins.length > 0) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    let out = '';
+    try {
+      out = await runPowerShellRaw(psScript, 15000);
+    } finally {
+      for (const w of hiddenWins) {
+        if (!w.isDestroyed()) {
+          w.setOpacity(1);
+          w.setIgnoreMouseEvents(false);
+        }
+      }
+    }
 
     if (out === 'NOT_FOUND_ON_TASKBAR') {
       return {
@@ -961,12 +1006,12 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class WinEndHelper {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }
 "@
+$prevHwnd = [WinEndHelper]::GetForegroundWindow()
 $proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
   ($_.ProcessName -match 'ChatGPT' -or $_.MainWindowTitle -match 'ChatGPT') -and $_.MainWindowHandle -ne 0
 } | Select-Object -First 1
@@ -977,14 +1022,9 @@ if (-not $proc) {
 }
 
 $hwnd = $proc.MainWindowHandle
-if ([WinEndHelper]::IsIconic($hwnd)) {
-  [WinEndHelper]::ShowWindow($hwnd, 4) | Out-Null
-  [WinEndHelper]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013) | Out-Null
-  Start-Sleep -Milliseconds 250
-} else {
-  [WinEndHelper]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013) | Out-Null
-  Start-Sleep -Milliseconds 100
-}
+[WinEndHelper]::ShowWindow($hwnd, 9) | Out-Null
+[WinEndHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 250
 
 $ended = $false
 try {
@@ -1009,13 +1049,16 @@ try {
 } catch {}
 
 if (-not $ended) {
-  [WinEndHelper]::PostMessage($hwnd, 0x0100, [IntPtr]0x1B, [IntPtr]0) | Out-Null
-  Start-Sleep -Milliseconds 40
-  [WinEndHelper]::PostMessage($hwnd, 0x0101, [IntPtr]0x1B, [IntPtr]0) | Out-Null
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  Start-Sleep -Milliseconds 120
+  [System.Windows.Forms.SendKeys]::SendWait("^+o")
 }
 
-Start-Sleep -Milliseconds 120
+Start-Sleep -Milliseconds 150
 [WinEndHelper]::ShowWindow($hwnd, 6) | Out-Null
+if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
+  [WinEndHelper]::SetForegroundWindow($prevHwnd) | Out-Null
+}
 Write-Output "ENDED_VOICE"
 `;
     const out = await runPowerShellRaw(psScript, 10000);
