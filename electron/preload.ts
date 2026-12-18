@@ -1,11 +1,20 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+export interface WebLinkItem {
+  title: string;
+  url: string;
+  snippet?: string;
+  domain?: string;
+  recommended?: boolean;
+}
+
 export interface ToolEvent {
   name: string;
   args: Record<string, unknown>;
   output: string;
   success: boolean;
   files?: string[];
+  links?: WebLinkItem[];
 }
 
 export interface BotCommandPayload {
@@ -37,6 +46,9 @@ contextBridge.exposeInMainWorld('ultron', {
 
   openFile: (filePath: string, revealInExplorer = false): Promise<{ success: boolean; output: string }> =>
     ipcRenderer.invoke('pc:open-file', filePath, revealInExplorer),
+
+  openUrl: (url: string): Promise<{ success: boolean; output: string }> =>
+    ipcRenderer.invoke('pc:open-url', url),
 
   speakNeural: (text: string, lang: 'id-ID' | 'en-US'): Promise<string | null> =>
     ipcRenderer.invoke('tts:speak', text, lang),

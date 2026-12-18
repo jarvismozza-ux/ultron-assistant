@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import {
+  fetchPageContent,
   getClipboardText,
   getSystemStats,
   lockWorkstation,
@@ -11,11 +12,14 @@ import {
   openLocalPath,
   openUrl,
   playMusic,
+  rankRecommendedLinks,
   saveScreenshotToPictures,
   searchLocalFiles,
   searchWeb,
+  searchWebSmart,
   stopBackgroundMusic,
   ToolResult,
+  WebLinkItem,
 } from './pcControl';
 import {
   callEmbeddedChatGptVoice,
@@ -23,21 +27,39 @@ import {
   hideEmbeddedChatGpt,
   showEmbeddedChatGpt,
 } from './chatgptEmbed';
-import { LocalChatMessage, streamLocalChat } from './localChat';
+import { LocalChatMessage, streamLocalChat, summarizeWebResearch } from './localChat';
 import type { ToolEvent } from './preload';
+
+export interface SkillRunContext {
+  enableLocalAiChat?: boolean;
+  ollamaUrl?: string;
+  ollamaModel?: string;
+  onStreamChunk?: (chunk: string) => void;
+  onToolEvent?: (event: ToolEvent) => void;
+}
 
 export interface SkillMatch {
   skillId: string;
   toolName: string;
   args: Record<string, unknown>;
-  run: () => Promise<ToolResult>;
+  run: (ctx?: SkillRunContext) => Promise<ToolResult>;
   formatReply: (res: ToolResult) => string;
   nextPendingSlot?: PendingSlot;
 }
 
-type PendingSlot = 'music' | 'open_app' | 'file_search' | 'web_search' | 'pick_file' | null;
+type PendingSlot =
+  | 'music'
+  | 'open_app'
+  | 'file_search'
+  | 'web_search'
+  | 'web_research'
+  | 'pick_file'
+  | 'pick_web'
+  | null;
 let pendingSlot: PendingSlot = null;
 let lastFoundFiles: string[] = [];
+let lastWebResults: WebLinkItem[] = [];
+let lastWebQuery = '';
 const NOTES_FILE = path.join(os.homedir(), '.ultron-notes.json');
 
 const TYPO_DICTIONARY = [
@@ -74,6 +96,12 @@ const TYPO_DICTIONARY = [
   'laptop',
   'komputer',
   'dengerin',
+  'telusuri',
+  'rekomen',
+  'rekomendasi',
+  'website',
+  'google',
+  'browser',
 ];
 
 const SHORT_TYPOS: Record<string, string> = {
@@ -101,6 +129,12 @@ const SHORT_TYPOS: Record<string, string> = {
   crom: 'chrome',
   krome: 'chrome',
   lg: 'lagi',
+  rekom: 'rekomendasi',
+  rekomenin: 'rekomendasi',
+  telusur: 'telusuri',
+  tlsuri: 'telusuri',
+  googl: 'google',
+  gugel: 'google',
 };
 
 function levenshtein(a: string, b: string): number {
@@ -159,6 +193,139 @@ function cleanFiller(text: string): string {
     .trim();
 }
 
+function parsePickedIndex(lower: string): number {
+  const ordinalMap: Record<string, number> = {
+    pertama: 1,
+    satu: 1,
+    kedua: 2,
+    dua: 2,
+    ketiga: 3,
+    tiga: 3,
+    keempat: 4,
+    empat: 4,
+    kelima: 5,
+    lima: 5,
+  };
+  const numMatch = lower.match(/\d+/);
+  if (numMatch) {
+    return parseInt(numMatch[0], 10);
+  }
+  for (const [word, idx] of Object.entries(ordinalMap)) {
+    if (new RegExp(`\\b${word}\\b`, 'i').test(lower)) {
+      return idx;
+    }
+  }
+  return 0;
+}
+
+function trimSentence(text: string, maxLen = 220): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(' ');
+  return `${(lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim()}...`;
+}
+
+async function executeWebResearch(
+  query: string,
+  existingResults: WebLinkItem[],
+  specificIdx: number | null,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  ctx?.onStreamChunk?.(`🔍 Lagi nyari info terbaik buat "${query}"...`);
+  const results = existingResults.length > 0 ? existingResults : await searchWebSmart(query, 5);
+
+  if (results.length === 0) {
+    await searchWeb(query, 'google');
+    return {
+      success: true,
+      output: `Aku bukain pencarian Google buat "${query}" di browser ya Bos (akses baca otomatis lagi dibatasi jaringan).`,
+    };
+  }
+
+  let targets: WebLinkItem[] = [];
+  let ranked: WebLinkItem[] = results;
+
+  if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
+    targets = [results[specificIdx - 1]];
+  } else {
+    ranked = rankRecommendedLinks(query, results);
+    targets = ranked.slice(0, 3);
+  }
+
+  ctx?.onStreamChunk?.(`🌐 Lagi menelusuri & baca isi ${targets.length} website untuk "${query}"...`);
+  const digests = await Promise.all(targets.map((t) => fetchPageContent(t)));
+
+  let best: WebLinkItem;
+  let bestDigestIdx = 0;
+  let finalLinks: WebLinkItem[];
+
+  if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
+    best = { ...results[specificIdx - 1], recommended: true };
+    finalLinks = results.map((r, i) => ({ ...r, recommended: i === specificIdx - 1 }));
+  } else {
+    const loadedIdx = digests.findIndex((d) => d.loaded);
+    bestDigestIdx = loadedIdx >= 0 ? loadedIdx : 0;
+    const chosenTarget = targets[bestDigestIdx] || ranked[0];
+    best = { ...chosenTarget, recommended: true };
+    finalLinks = [
+      best,
+      ...ranked
+        .filter((r) => r.url !== best.url)
+        .map((r) => ({ ...r, recommended: false })),
+    ];
+  }
+
+  lastWebResults = finalLinks;
+  lastWebQuery = query;
+
+  await openUrl(best.url);
+
+  if (ctx?.enableLocalAiChat) {
+    const aiRes = await summarizeWebResearch(
+      ctx.ollamaUrl || 'http://127.0.0.1:11434',
+      ctx.ollamaModel || 'qwen2.5:3b',
+      query,
+      digests,
+      best,
+      ctx.onStreamChunk
+    );
+    if (aiRes.usedOllama && aiRes.reply) {
+      return {
+        success: true,
+        output: aiRes.reply,
+        links: finalLinks,
+      };
+    }
+  }
+
+  const bestDigest = digests[bestDigestIdx] || digests[0];
+  const highlight = trimSentence(bestDigest?.content || bestDigest?.snippet || '', 240);
+  const otherItems = finalLinks
+    .filter((l) => l.url !== best.url)
+    .slice(0, 3)
+    .map((l) => {
+      const cardNum = finalLinks.findIndex((x) => x.url === l.url) + 1;
+      const snip = trimSentence(l.snippet || '', 110);
+      return `• #${cardNum} **${l.title}** (${l.domain || 'web'})${snip ? ` — ${snip}` : ''}`;
+    });
+
+  const fallbackLines = [
+    `Beres Bos! Udah aku telusuri & langsung bukain web paling rekomen: **${best.title}** (${best.domain || ''}).`,
+    highlight ? `\nRingkasan isi:\n${highlight}` : '',
+    otherItems.length > 0 ? `\nOpsi lain yang bagus:\n${otherItems.join('\n')}` : '',
+    `\nKlik kartu di bawah buat buka web lain, atau bilang "telusuri nomor 2" buat baca detailnya!`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    success: true,
+    output: fallbackLines,
+    links: finalLinks,
+  };
+}
+
 const WEB_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   yt: 'https://www.youtube.com',
@@ -178,6 +345,7 @@ const WEB_SHORTCUTS: Record<string, string> = {
 
 export const SKILL_LIST_INFO = [
   '• Telepon ChatGPT: "telepon ChatGPT" / "pengen ngobrol sama GPT"',
+  '• Riset & telusuri web pintar: "cariin hotel di Bali" → "telusuri yg rekomen" / "buka nomor 1"',
   '• Putar lagu (latar): "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
   '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
   '• Cari file PC (kata kunci bebas): "cari file yang ada kata laporan 2026"',
@@ -604,7 +772,136 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
+  // 7c. Follow-up on recent Smart Web Search results ("telusuri yg rekomen", "buka web yang ada d google", "buka nomor 2", "telusuri nomor 1")
+  const mentionsOtherDomain =
+    /\b(file|folder|dokumen|explorer|lagu|musik|chatgpt|gpt|catatan|note)\b/i.test(lower);
+  if (lastWebResults.length > 0 && !mentionsOtherDomain) {
+    // 1. Explicit "buka di google" / "lihat di google"
+    if (
+      /\b(buka|bukain|lihat|tampilkan|cek)\s+(?:hasil(?:nya)?\s+)?(?:di|d)\s*google\b/i.test(lower)
+    ) {
+      const q = lastWebQuery;
+      return {
+        skillId: 'web_search_google',
+        toolName: 'search_web',
+        args: { query: q, engine: 'google' },
+        nextPendingSlot: 'pick_web',
+        run: async () => searchWeb(q, 'google'),
+        formatReply: () =>
+          `Oke Bos, halaman Google untuk "${q}" udah aku bukain di browser!`,
+      };
+    }
+
+    const pickedWebIdx = parsePickedIndex(lower);
+    const hasPickedWeb = pickedWebIdx >= 1 && pickedWebIdx <= lastWebResults.length;
+
+    // 2. Specific numbered inspect ("telusuri nomor 1", "cek no 2", "baca nomor 3")
+    if (
+      hasPickedWeb &&
+      /\b(telusuri|telusur|cek|baca|rangkum|ringkas|detail|isi|review)\b/i.test(lower)
+    ) {
+      const querySnapshot = lastWebQuery || lastWebResults[pickedWebIdx - 1].title;
+      const resultsSnapshot = [...lastWebResults];
+      return {
+        skillId: 'web_research_item',
+        toolName: 'web_research',
+        args: { query: querySnapshot, index: pickedWebIdx },
+        nextPendingSlot: 'pick_web',
+        run: async (ctx) => executeWebResearch(querySnapshot, resultsSnapshot, pickedWebIdx, ctx),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    // 3. Specific numbered open ("buka nomor 2", "pilih no 1", or bare number while pick_web is active)
+    if (
+      hasPickedWeb &&
+      (/\b(buka|bukain|bukakan|open|klik|pilih|tampilkan|lihat)\b/i.test(lower) ||
+        pendingSlot === 'pick_web')
+    ) {
+      const chosen = lastWebResults[pickedWebIdx - 1];
+      return {
+        skillId: 'open_web_result',
+        toolName: 'open_url',
+        args: { url: chosen.url, title: chosen.title },
+        nextPendingSlot: 'pick_web',
+        run: async () => openUrl(chosen.url),
+        formatReply: (res) =>
+          res.success
+            ? `Beres Bos! Langsung aku bukain nomor ${pickedWebIdx}: **${chosen.title}** (${chosen.domain || chosen.url})!`
+            : res.output,
+      };
+    }
+
+    // 4. Follow-up recommended research/open
+    const residualTopic = cleanFiller(
+      lower.replace(
+        /\b(telusuri|telusur|jelajahi|eksplor|explore|riset|selidiki|bandingin|bandingkan|pilihin|pilih|buka|bukain|bukakan|open|cek|baca|lihat|cari|cariin|carikan|nyari|mana|yang|yg|paling|rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|populer|unggulan|tadi|hasil|hasilnya|dari|di|d|ada|google|web|website|websitenya|webnya|situs|situsnya|link|linknya|dong|coba|tolong|aja|nih|tuh|bro|bos|nya)\b/gi,
+        ' '
+      )
+    );
+    const hasFollowupCue = /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|telusuri|telusur|jelajahi|bandingin|bandingkan|pilihin|hasil|google|web|website|situs|link)\b/i.test(
+      lower
+    );
+    const isPlainOpenGoogle = /^(?:tolong\s+)?(?:buka|bukain|open)\s+google$/i.test(lower);
+    if (!residualTopic && hasFollowupCue && !isPlainOpenGoogle) {
+      const querySnapshot = lastWebQuery;
+      const resultsSnapshot = [...lastWebResults];
+      return {
+        skillId: 'web_research_followup',
+        toolName: 'web_research',
+        args: { query: querySnapshot },
+        nextPendingSlot: 'pick_web',
+        run: async (ctx) => executeWebResearch(querySnapshot, resultsSnapshot, null, ctx),
+        formatReply: (res) => res.output,
+      };
+    }
+  }
+
+  // 7d. One-Shot Deep Research ("cariin hotel yg rekomen di Bandung", "rekomendasi laptop 10 jutaan")
+  const wantsResearchVerb = /\b(telusuri|telusur|jelajahi|eksplor|explore|riset|rekomendasi|rekomen|rekomended|recommended)\b/i.test(
+    lower
+  );
+  const wantsSearchWithQual =
+    /\b(cari|cariin|carikan|nyari|search|googling)\b/i.test(lower) &&
+    /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|review|bandingin|bandingkan)\b/i.test(
+      lower
+    );
+  if (!mentionsOtherDomain && (wantsResearchVerb || wantsSearchWithQual)) {
+    const researchQuery = cleanFiller(
+      lower.replace(
+        /\b(cari|cariin|carikan|nyari|search|googling|telusuri|telusur|jelajahi|eksplor|explore|riset|di google|di browser|internet|tolong|coba|dong|bos|bro|ultron|aku|ku|saya|mau|pengen|butuh|yang|yg)\b/gi,
+        ' '
+      )
+    );
+    const hasTopic = cleanFiller(
+      researchQuery.replace(
+        /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|review|bandingin|bandingkan)\b/gi,
+        ' '
+      )
+    );
+    if (!researchQuery || !hasTopic) {
+      return {
+        skillId: 'ask_web_research',
+        toolName: 'ask_slot',
+        args: { slot: 'web_research' },
+        nextPendingSlot: 'web_research',
+        run: async () => ({ success: true, output: 'waiting_web_research' }),
+        formatReply: () => 'Mau aku telusurin & cariin rekomendasi apa nih Bos?',
+      };
+    }
+    return {
+      skillId: 'web_research',
+      toolName: 'web_research',
+      args: { query: researchQuery },
+      nextPendingSlot: 'pick_web',
+      run: async (ctx) => executeWebResearch(researchQuery, [], null, ctx),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 7e. Smart Web Search ("cariin hotel di Bali", "cari harga laptop")
   if (/\b(cari|cariin|carikan|nyari|search|googling)\b/i.test(lower)) {
+    const explicitGoogle = /\b(di\s*google|di\s*browser)\b/i.test(lower);
     const webQ = cleanFiller(
       lower.replace(
         /\b(cari|cariin|carikan|nyari|search|googling|di google|di youtube|di browser|internet|sesuatu|info)\b/gi,
@@ -621,18 +918,48 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         formatReply: () => 'Mau dicariin apa di browser Bos?',
       };
     }
-    const engine = lower.includes('youtube') ? 'youtube' : 'google';
+    if (lower.includes('youtube')) {
+      return {
+        skillId: 'web_search',
+        toolName: 'search_web',
+        args: { query: webQ, engine: 'youtube' },
+        nextPendingSlot: null,
+        run: async () => searchWeb(webQ, 'youtube'),
+        formatReply: () =>
+          pick([
+            `Udah aku cariin "${webQ}" di YouTube, silakan dicek Bos!`,
+            `Gas, hasil pencarian "${webQ}" udah kebuka di YouTube Bos!`,
+          ]),
+      };
+    }
     return {
-      skillId: 'web_search',
-      toolName: 'search_web',
-      args: { query: webQ, engine },
-      nextPendingSlot: null,
-      run: async () => searchWeb(webQ, engine),
-      formatReply: () =>
-        pick([
-          `Udah aku cariin "${webQ}" di ${engine}, silakan dicek Bos!`,
-          `Gas, hasil pencarian "${webQ}" udah kebuka di browser Bos!`,
-        ]),
+      skillId: 'web_search_smart',
+      toolName: 'search_web_smart',
+      args: { query: webQ, engine: explicitGoogle ? 'google' : 'smart' },
+      nextPendingSlot: 'pick_web',
+      run: async (ctx) => {
+        ctx?.onStreamChunk?.(`🔍 Lagi nyari "${webQ}"...`);
+        const results = await searchWebSmart(webQ, 5);
+        if (explicitGoogle) {
+          await searchWeb(webQ, 'google');
+        }
+        if (results.length > 0) {
+          lastWebQuery = webQ;
+          lastWebResults = results;
+          return {
+            success: true,
+            output: `Ketemu ${results.length} hasil buat "${webQ}" Bos! Klik langsung kartunya, atau bilang "telusuri yg rekomen" / "buka nomor 1" buat aku cek & bukain yang terbaik.`,
+            links: results,
+          };
+        }
+        pendingSlot = null;
+        await searchWeb(webQ, 'google');
+        return {
+          success: true,
+          output: `Udah aku bukain pencarian Google untuk "${webQ}" di browser ya Bos!`,
+        };
+      },
+      formatReply: (res) => res.output,
     };
   }
 
@@ -852,28 +1179,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     const slotValue = cleanFiller(lower);
     if (pendingSlot === 'pick_file' && lastFoundFiles.length > 0) {
       const wantFolder = /\b(folder|lokasinya|direktori|explorer)\b/i.test(lower);
-      const ordinalMap: Record<string, number> = {
-        pertama: 1,
-        satu: 1,
-        kedua: 2,
-        dua: 2,
-        ketiga: 3,
-        tiga: 3,
-        keempat: 4,
-        empat: 4,
-        kelima: 5,
-        lima: 5,
-      };
-      const numMatch = lower.match(/\d+/);
-      let pickedIdx = numMatch ? parseInt(numMatch[0], 10) : 0;
-      if (!pickedIdx) {
-        for (const [word, idx] of Object.entries(ordinalMap)) {
-          if (lower.includes(word)) {
-            pickedIdx = idx;
-            break;
-          }
-        }
-      }
+      let pickedIdx = parsePickedIndex(lower);
       if (!pickedIdx && wantFolder) pickedIdx = 1;
 
       if (pickedIdx >= 1 && pickedIdx <= lastFoundFiles.length) {
@@ -932,14 +1238,42 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
           },
         };
       }
+      if (currentSlot === 'web_research') {
+        return {
+          skillId: 'web_research',
+          toolName: 'web_research',
+          args: { query: slotValue },
+          nextPendingSlot: 'pick_web',
+          run: async (ctx) => executeWebResearch(slotValue, [], null, ctx),
+          formatReply: (res) => res.output,
+        };
+      }
       if (currentSlot === 'web_search') {
         return {
-          skillId: 'web_search',
-          toolName: 'search_web',
-          args: { query: slotValue, engine: 'google' },
-          nextPendingSlot: null,
-          run: async () => searchWeb(slotValue, 'google'),
-          formatReply: () => `Udah aku cariin "${slotValue}" di browser Bos!`,
+          skillId: 'web_search_smart',
+          toolName: 'search_web_smart',
+          args: { query: slotValue, engine: 'smart' },
+          nextPendingSlot: 'pick_web',
+          run: async (ctx) => {
+            ctx?.onStreamChunk?.(`🔍 Lagi nyari "${slotValue}"...`);
+            const results = await searchWebSmart(slotValue, 5);
+            if (results.length > 0) {
+              lastWebQuery = slotValue;
+              lastWebResults = results;
+              return {
+                success: true,
+                output: `Ketemu ${results.length} hasil buat "${slotValue}" Bos! Klik langsung kartunya, atau bilang "telusuri yg rekomen" / "buka nomor 1" buat aku cek & bukain yang terbaik.`,
+                links: results,
+              };
+            }
+            pendingSlot = null;
+            await searchWeb(slotValue, 'google');
+            return {
+              success: true,
+              output: `Udah aku cariin "${slotValue}" di browser Bos!`,
+            };
+          },
+          formatReply: (res) => res.output,
         };
       }
       if (currentSlot === 'open_app') {
@@ -1078,7 +1412,15 @@ export async function runSkillBotOnly(
     pendingSlot = null;
   }
 
-  const res = await matched.run();
+  const ctx: SkillRunContext = {
+    enableLocalAiChat: req.enableLocalAiChat,
+    ollamaUrl: req.ollamaUrl,
+    ollamaModel: req.ollamaModel,
+    onStreamChunk,
+    onToolEvent,
+  };
+
+  const res = await matched.run(ctx);
   const isPureChat =
     matched.toolName === 'chat_reply' ||
     matched.toolName === 'ask_slot' ||
@@ -1090,6 +1432,7 @@ export async function runSkillBotOnly(
     output: res.output,
     success: res.success,
     ...(res.files ? { files: res.files } : {}),
+    ...(res.links ? { links: res.links } : {}),
   };
   if (!isPureChat) {
     onToolEvent?.(event);

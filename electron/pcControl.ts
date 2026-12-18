@@ -10,11 +10,29 @@ const execFileAsync = promisify(execFile);
 const isWindows = process.platform === 'win32';
 let bgMusicWindow: BrowserWindow | null = null;
 
+export interface WebLinkItem {
+  title: string;
+  url: string;
+  snippet?: string;
+  domain?: string;
+  recommended?: boolean;
+}
+
+export interface WebPageDigest {
+  title: string;
+  url: string;
+  domain: string;
+  snippet: string;
+  content: string;
+  loaded: boolean;
+}
+
 export interface ToolResult {
   success: boolean;
   output: string;
   imageBase64?: string;
   files?: string[];
+  links?: WebLinkItem[];
 }
 
 const APP_ALIASES: Record<string, string> = {
@@ -188,6 +206,492 @@ export async function searchWeb(query: string, engine = 'google'): Promise<ToolR
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal mencari di web: ${msg}` };
   }
+}
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCharCode(code) : ' ';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCharCode(code) : ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function cleanResultUrl(rawHref: string): string | null {
+  try {
+    let href = rawHref.trim().replace(/&amp;/gi, '&');
+    if (!href) return null;
+    if (href.startsWith('//')) {
+      href = `https:${href}`;
+    }
+
+    if (href.includes('duckduckgo.com/l/')) {
+      const parsed = new URL(href.startsWith('http') ? href : `https://duckduckgo.com${href}`);
+      const uddg = parsed.searchParams.get('uddg');
+      if (uddg) {
+        href = decodeURIComponent(uddg);
+      }
+    } else if (href.includes('bing.com/ck/a')) {
+      const parsed = new URL(href.startsWith('http') ? href : `https://www.bing.com${href}`);
+      const uParam = parsed.searchParams.get('u');
+      if (uParam && uParam.startsWith('a1')) {
+        let b64 = uParam.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4 !== 0) b64 += '=';
+        const decoded = Buffer.from(b64, 'base64').toString('utf8');
+        if (/^https?:\/\//i.test(decoded)) {
+          href = decoded;
+        }
+      }
+    }
+
+    if (!/^https?:\/\//i.test(href)) return null;
+    const low = href.toLowerCase();
+    if (
+      low.includes('duckduckgo.com/') ||
+      low.includes('bing.com/ck/') ||
+      low.includes('bing.com/aclick') ||
+      low.includes('google.com/aclk') ||
+      low.includes('doubleclick.net') ||
+      low.includes('adservice.google')
+    ) {
+      return null;
+    }
+    return href;
+  } catch {
+    return null;
+  }
+}
+
+function isBotOrCaptchaWall(text: string): boolean {
+  const low = text.toLowerCase().trim();
+  if (!low) return true;
+  if (
+    low.includes('attention required! | cloudflare') ||
+    low.includes('enable javascript and cookies to continue') ||
+    low.includes('just a moment...')
+  ) {
+    return true;
+  }
+  if (low.length < 900) {
+    return (
+      low.includes('verify you are human') ||
+      low.includes('just a moment') ||
+      low.includes('captcha') ||
+      low.includes('recaptcha') ||
+      low.includes('access denied') ||
+      low.includes('checking your browser')
+    );
+  }
+  return false;
+}
+
+async function fetchDuckDuckGoResults(query: string, limit = 5): Promise<WebLinkItem[]> {
+  try {
+    const res = await fetch(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}&kl=id-id`,
+      {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+        },
+        signal: AbortSignal.timeout(7000),
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text();
+    const blocks = html.split(/(?=<div[^>]*class="[^"]*(?:result\s|links_main)[^"]*")/i);
+    const items: WebLinkItem[] = [];
+    const seen = new Set<string>();
+
+    for (const block of blocks) {
+      if (block.includes('result--ad') || block.includes('duckduckgo.com/y.js')) continue;
+      const titleMatch = block.match(
+        /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+      );
+      if (!titleMatch) continue;
+      const cleanedUrl = cleanResultUrl(titleMatch[1]);
+      if (!cleanedUrl || seen.has(cleanedUrl)) continue;
+      const title = decodeHtmlEntities(titleMatch[2]);
+      if (!title) continue;
+
+      const snippetMatch = block.match(
+        /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i
+      );
+      const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]) : '';
+      seen.add(cleanedUrl);
+      items.push({
+        title,
+        url: cleanedUrl,
+        snippet,
+        domain: extractDomain(cleanedUrl),
+      });
+      if (items.length >= limit) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchBingResults(query: string, limit = 5): Promise<WebLinkItem[]> {
+  try {
+    const res = await fetch(
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=id&cc=ID`,
+      {
+        headers: {
+          'User-Agent': BROWSER_UA,
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+        },
+        signal: AbortSignal.timeout(7000),
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text();
+    const blocks = html.split(/<li[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>/i).slice(1);
+    const items: WebLinkItem[] = [];
+    const seen = new Set<string>();
+
+    for (const block of blocks) {
+      const linkMatch = block.match(
+        /<h2[^>]*>[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+      );
+      if (!linkMatch) continue;
+      const cleanedUrl = cleanResultUrl(linkMatch[1]);
+      if (!cleanedUrl || seen.has(cleanedUrl)) continue;
+      const title = decodeHtmlEntities(linkMatch[2]);
+      if (!title) continue;
+
+      const snippetMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+      const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]) : '';
+      seen.add(cleanedUrl);
+      items.push({
+        title,
+        url: cleanedUrl,
+        snippet,
+        domain: extractDomain(cleanedUrl),
+      });
+      if (items.length >= limit) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchResultsViaHiddenWindow(query: string, limit = 5): Promise<WebLinkItem[]> {
+  let win: BrowserWindow | null = null;
+  try {
+    win = new BrowserWindow({
+      show: false,
+      width: 1024,
+      height: 768,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+      },
+    });
+    const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=id&cc=ID`;
+    await Promise.race([
+      win.loadURL(url, { userAgent: BROWSER_UA }),
+      new Promise<void>((resolve) => setTimeout(resolve, 7500)),
+    ]);
+
+    const rawItems = (await Promise.race([
+      win.webContents.executeJavaScript(`
+        (() => {
+          const text = (document.body?.innerText || '').toLowerCase();
+          if (text.length < 900 && (text.includes('verify you are human') || text.includes('captcha') || text.includes('just a moment'))) {
+            return [];
+          }
+          const out = [];
+          const nodes = document.querySelectorAll('li.b_algo');
+          for (const li of nodes) {
+            const a = li.querySelector('h2 a');
+            if (!a || !a.href) continue;
+            const title = (a.innerText || '').trim();
+            const p = li.querySelector('.b_caption p, p');
+            const snippet = (p?.innerText || '').trim();
+            if (title) out.push({ title, url: a.href, snippet });
+            if (out.length >= 8) break;
+          }
+          return out;
+        })();
+      `),
+      new Promise<Array<{ title: string; url: string; snippet: string }>>((resolve) =>
+        setTimeout(() => resolve([]), 2500)
+      ),
+    ])) as Array<{ title: string; url: string; snippet: string }>;
+
+    const items: WebLinkItem[] = [];
+    const seen = new Set<string>();
+    for (const row of rawItems || []) {
+      const cleaned = cleanResultUrl(row.url);
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      items.push({
+        title: row.title,
+        url: cleaned,
+        snippet: row.snippet || '',
+        domain: extractDomain(cleaned),
+      });
+      if (items.length >= limit) break;
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    if (win && !win.isDestroyed()) {
+      win.destroy();
+    }
+  }
+}
+
+export async function searchWebSmart(query: string, limit = 5): Promise<WebLinkItem[]> {
+  const results = await fetchDuckDuckGoResults(query, limit);
+  const seen = new Set(results.map((r) => r.url));
+
+  if (results.length < 2) {
+    const bingItems = await fetchBingResults(query, limit);
+    for (const item of bingItems) {
+      if (!seen.has(item.url)) {
+        seen.add(item.url);
+        results.push(item);
+        if (results.length >= limit) break;
+      }
+    }
+  }
+
+  if (results.length === 0) {
+    const fallbackItems = await fetchResultsViaHiddenWindow(query, limit);
+    for (const item of fallbackItems) {
+      if (!seen.has(item.url)) {
+        seen.add(item.url);
+        results.push(item);
+        if (results.length >= limit) break;
+      }
+    }
+  }
+
+  return results.slice(0, limit);
+}
+
+const TRUSTED_DOMAINS = [
+  'traveloka.com',
+  'tiket.com',
+  'agoda.com',
+  'booking.com',
+  'tripadvisor.',
+  'pegipegi.com',
+  'kompas.com',
+  'detik.com',
+  'cnnindonesia.com',
+  'idntimes.com',
+  'kumparan.com',
+  'wikipedia.org',
+  'tokopedia.com',
+  'shopee.co.id',
+  'blibli.com',
+  'halodoc.com',
+  'alodokter.com',
+  'pergikuliner.com',
+  'google.com/maps',
+];
+
+const RECOM_KEYWORDS = [
+  'rekomendasi',
+  'terbaik',
+  'best',
+  'top',
+  'review',
+  'harga',
+  'rating',
+  'murah',
+  'populer',
+  'favorit',
+  'bintang',
+];
+
+const PENALTY_PATTERNS = [
+  'facebook.com/login',
+  'instagram.com',
+  'tiktok.com',
+  'pinterest.',
+  'linkedin.com/login',
+  '.pdf',
+];
+
+export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLinkItem[] {
+  const tokens = query
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ''))
+    .filter((t) => t.length >= 2);
+
+  return links
+    .map((item, idx) => {
+      let score = (links.length - idx) * 3;
+      const titleLow = (item.title || '').toLowerCase();
+      const snippetLow = (item.snippet || '').toLowerCase();
+      const urlLow = (item.url || '').toLowerCase();
+
+      for (const tk of tokens) {
+        if (titleLow.includes(tk)) score += 4;
+        if (snippetLow.includes(tk)) score += 2;
+      }
+      if (TRUSTED_DOMAINS.some((d) => urlLow.includes(d))) {
+        score += 6;
+      }
+      if (RECOM_KEYWORDS.some((kw) => titleLow.includes(kw) || snippetLow.includes(kw))) {
+        score += 3;
+      }
+      if (PENALTY_PATTERNS.some((p) => urlLow.includes(p))) {
+        score -= 8;
+      }
+      return { item: { ...item }, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.item);
+}
+
+export async function fetchPageContent(link: WebLinkItem): Promise<WebPageDigest> {
+  const domain = link.domain || extractDomain(link.url);
+  let title = link.title;
+  const snippet = link.snippet || '';
+  let content = '';
+
+  try {
+    const res = await fetch(link.url, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.ok && (!ctype || ctype.includes('text/html') || ctype.includes('text/plain'))) {
+      const html = await res.text();
+      const tMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (tMatch?.[1]) {
+        const parsedTitle = decodeHtmlEntities(tMatch[1]);
+        if (parsedTitle) title = parsedTitle;
+      }
+      const metaMatch = html.match(
+        /<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i
+      );
+      const metaDesc = metaMatch?.[1] ? decodeHtmlEntities(metaMatch[1]) : '';
+
+      const strippedHtml = html
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+        .replace(/<header[\s\S]*?<\/header>/gi, ' ');
+
+      const bodyText = decodeHtmlEntities(strippedHtml);
+      if (isBotOrCaptchaWall(bodyText)) {
+        return {
+          title,
+          url: link.url,
+          domain,
+          snippet,
+          content: snippet || metaDesc,
+          loaded: false,
+        };
+      }
+      content = [metaDesc, bodyText].filter(Boolean).join('. ');
+    }
+  } catch {
+    // ignore fetch error and consider fallback
+  }
+
+  if (content.length < 220 && !isBotOrCaptchaWall(content)) {
+    let win: BrowserWindow | null = null;
+    try {
+      win = new BrowserWindow({
+        show: false,
+        width: 1024,
+        height: 768,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true,
+        },
+      });
+      await Promise.race([
+        win.loadURL(link.url, { userAgent: BROWSER_UA }),
+        new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+      ]);
+      const extracted = (await Promise.race([
+        win.webContents.executeJavaScript(`
+          (() => {
+            const text = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+            return { title: document.title || '', text };
+          })();
+        `),
+        new Promise<{ title: string; text: string }>((resolve) =>
+          setTimeout(() => resolve({ title: '', text: '' }), 2000)
+        ),
+      ])) as { title: string; text: string };
+
+      if (extracted?.text) {
+        if (isBotOrCaptchaWall(extracted.text)) {
+          return {
+            title,
+            url: link.url,
+            domain,
+            snippet,
+            content: snippet,
+            loaded: false,
+          };
+        }
+        if (extracted.title) title = extracted.title;
+        if (extracted.text.length > content.length) {
+          content = extracted.text;
+        }
+      }
+    } catch {
+      // ignore BrowserWindow fallback error
+    } finally {
+      if (win && !win.isDestroyed()) {
+        win.destroy();
+      }
+    }
+  }
+
+  const finalContent = (content || snippet).slice(0, 2200);
+  return {
+    title,
+    url: link.url,
+    domain,
+    snippet,
+    content: finalContent,
+    loaded: finalContent.length >= 160,
+  };
 }
 
 export function stopBackgroundMusic(): ToolResult {

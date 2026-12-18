@@ -107,3 +107,104 @@ export async function streamLocalChat(
     };
   }
 }
+
+export async function summarizeWebResearch(
+  baseUrl: string,
+  model: string,
+  query: string,
+  digests: Array<{
+    title: string;
+    url: string;
+    domain: string;
+    snippet: string;
+    content: string;
+    loaded: boolean;
+  }>,
+  openedLink: { title: string; url: string; domain?: string },
+  onStreamChunk?: (fullText: string) => void
+): Promise<{ reply: string; usedOllama: boolean }> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const targetModel = model.trim() || 'qwen2.5:3b';
+
+  const sourceContext = digests
+    .slice(0, 3)
+    .map((d, i) => {
+      const body = (d.content || d.snippet || '').slice(0, 850);
+      return `[Sumber ${i + 1}] Judul: ${d.title}\nDomain: ${d.domain}\nCuplikan: ${d.snippet}\nIsi Halaman: ${body}`;
+    })
+    .join('\n\n');
+
+  const systemPrompt = `Kamu ULTRON, asisten desktop pintar milik Bos.
+Tugas: Rangkum rekomendasi terbaik berdasarkan data penelusuran web yang diberikan untuk permintaan Bos.
+Aturan ketat:
+- Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos").
+- Sebutkan 2 sampai 4 poin/rekomendasi nyata yang ditemukan di isi web (nama tempat/produk, keunggulan, lokasi, atau kisaran harga jika memang tertulis di data).
+- JANGAN pernah mengarang fakta, harga, atau nama yang tidak ada di data sumber.
+- Akhiri dengan menyebut bahwa website paling rekomen ("${openedLink.title}") sudah langsung kamu bukakan di browser.
+- Tetap ringkas dan enak dibaca/didengar (maksimal sekitar 5-6 kalimat atau poin singkat).`;
+
+  const messages: LocalChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    {
+      role: 'user',
+      content: `Permintaan Bos: "${query}"\nWebsite yang langsung dibuka: ${openedLink.title} (${openedLink.domain || openedLink.url})\n\nData hasil baca web:\n${sourceContext}`,
+    },
+  ];
+
+  try {
+    const res = await fetch(`${clean}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        stream: true,
+        keep_alive: '15m',
+        options: { num_ctx: 4096, num_predict: 280 },
+        messages,
+      }),
+      signal: AbortSignal.timeout(35000),
+    });
+
+    if (!res.ok || !res.body) {
+      return { reply: '', usedOllama: false };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            message?: { content?: string };
+          };
+          if (parsed.message?.content) {
+            fullText += parsed.message.content;
+            onStreamChunk?.(fullText);
+          }
+        } catch {
+          // ignore partial line
+        }
+      }
+    }
+
+    const trimmedReply = fullText.trim();
+    if (!trimmedReply) {
+      return { reply: '', usedOllama: false };
+    }
+    return { reply: trimmedReply, usedOllama: true };
+  } catch {
+    return { reply: '', usedOllama: false };
+  }
+}

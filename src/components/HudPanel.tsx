@@ -3,8 +3,10 @@ import {
   Activity,
   Clipboard,
   Cpu,
+  ExternalLink,
   FileText,
   FolderOpen,
+  Globe,
   HelpCircle,
   Mic,
   MicOff,
@@ -14,6 +16,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Search,
   Send,
   Settings,
   Sparkles,
@@ -444,6 +447,98 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                           </div>
                         );
                       })}
+                    </div>
+                  );
+                })()}
+
+              {msg.role === 'assistant' &&
+                (() => {
+                  const foundLinks = msg.tools?.flatMap((t) => t.links || []) || [];
+                  if (foundLinks.length === 0) return null;
+                  const hasRecommended = foundLinks.some((l) => l.recommended);
+                  return (
+                    <div className="mt-2.5 space-y-1.5 border-t border-white/10 pt-2">
+                      {foundLinks.map((link, idx) => (
+                        <div
+                          key={`${link.url}-${idx}`}
+                          className={`flex items-center gap-1.5 rounded-xl bg-slate-950/80 border transition-colors overflow-hidden ${
+                            link.recommended
+                              ? 'border-emerald-400/50 shadow-[0_0_12px_rgba(16,185,129,0.18)]'
+                              : 'border-sky-400/25 hover:border-sky-400/60'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => window.ultron?.openUrl(link.url)}
+                            title={`Buka di browser: ${link.url}`}
+                            className="flex-1 min-w-0 flex items-start gap-2 px-2.5 py-2 text-left hover:bg-sky-500/10 transition-colors cursor-pointer"
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                                link.recommended
+                                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                                  : 'bg-sky-500/20 text-sky-300'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <Globe
+                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                                link.recommended ? 'text-emerald-300' : 'text-sky-300'
+                              }`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[11px] font-medium text-slate-100 truncate">
+                                  {link.title}
+                                </span>
+                                {link.recommended && (
+                                  <span className="shrink-0 text-[8.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                                    REKOMEN
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9.5px] text-sky-300/80 truncate">
+                                {link.domain || link.url}
+                              </div>
+                              {link.snippet && (
+                                <div className="text-[10px] text-slate-400 line-clamp-2 mt-0.5 leading-snug">
+                                  {link.snippet}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => onSendMessage(`telusuri nomor ${idx + 1}`)}
+                            title="Telusuri & baca isi web ini"
+                            className="p-2 text-slate-400 hover:text-emerald-300 hover:bg-white/5 disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+                          >
+                            <Search className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => window.ultron?.openUrl(link.url)}
+                            title="Buka di browser"
+                            className="p-2 pr-2.5 text-slate-400 hover:text-sky-300 hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+
+                      {!hasRecommended && (
+                        <button
+                          type="button"
+                          disabled={isThinking}
+                          onClick={() => onSendMessage('telusuri yg rekomen')}
+                          className="w-full mt-1 py-1.5 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[11px] font-medium text-emerald-200 transition-colors disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                          <span>✨ Telusuri &amp; Buka yg Rekomen</span>
+                        </button>
+                      )}
                     </div>
                   );
                 })()}

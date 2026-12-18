@@ -1,9 +1,18 @@
+export interface WebLinkItem {
+  title: string;
+  url: string;
+  snippet?: string;
+  domain?: string;
+  recommended?: boolean;
+}
+
 export interface ToolEvent {
   name: string;
   args: Record<string, unknown>;
   output: string;
   success: boolean;
   files?: string[];
+  links?: WebLinkItem[];
 }
 
 export interface ChatMessage {
@@ -41,6 +50,7 @@ export interface UltronBridge {
     toolsExecuted: ToolEvent[];
   }>;
   openFile: (filePath: string, revealInExplorer?: boolean) => Promise<{ success: boolean; output: string }>;
+  openUrl: (url: string) => Promise<{ success: boolean; output: string }>;
   speakNeural: (text: string, lang: 'id-ID' | 'en-US') => Promise<string | null>;
   onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
