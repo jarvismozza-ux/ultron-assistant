@@ -4,6 +4,9 @@ export interface WebLinkItem {
   snippet?: string;
   domain?: string;
   recommended?: boolean;
+  screenX?: number;
+  screenY?: number;
+  windowHwnd?: number;
 }
 
 export interface ToolEvent {

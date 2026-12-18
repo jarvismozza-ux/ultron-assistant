@@ -208,3 +208,110 @@ Aturan ketat:
     return { reply: '', usedOllama: false };
   }
 }
+
+export async function analyzeScreenWithOllama(
+  baseUrl: string,
+  model: string,
+  userQuestion: string,
+  snapshot: {
+    processName: string;
+    windowTitle: string;
+    url: string;
+    combinedText: string;
+  },
+  screenLinks: Array<{ title: string; domain?: string; url: string }>,
+  onStreamChunk?: (fullText: string) => void
+): Promise<{ reply: string; usedOllama: boolean }> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const targetModel = model.trim() || 'qwen2.5:3b';
+
+  const linksText =
+    screenLinks.length > 0
+      ? screenLinks
+          .slice(0, 10)
+          .map((l, i) => `${i + 1}. ${l.title}${l.domain ? ` (${l.domain})` : ''}`)
+          .join('\n')
+      : '(Tidak ada daftar link terdeteksi)';
+
+  const screenContext = [
+    `Aplikasi & Judul Jendela: ${snapshot.processName || 'Unknown'} — ${snapshot.windowTitle || '-'}`,
+    snapshot.url ? `URL Aktif: ${snapshot.url}` : '',
+    `Daftar Link/Elemen Utama di Layar:\n${linksText}`,
+    `Teks yang Terbaca di Layar (OCR/UIA):\n${(snapshot.combinedText || '').slice(0, 2000) || '(kosong)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const systemPrompt = `Kamu ULTRON, asisten desktop pintar milik Bos.
+Tugas: Jawab permintaan Bos berdasarkan APA YANG BENAR-BENAR TERBACA DI LAYAR saat ini.
+Aturan ketat:
+- Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos").
+- Kalau Bos minta rekomendasi atau pilihan dari layar, sebutkan 2 sampai 4 opsi nyata yang tertulis di layar beserta nomor urutnya jika ada di daftar link.
+- JANGAN pernah mengarang fakta, harga, nama tempat, atau hasil yang tidak ada di teks layar.
+- Jawab ringkas dan jelas (maksimal 3-6 kalimat atau poin singkat).`;
+
+  const messages: LocalChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    {
+      role: 'user',
+      content: `Permintaan Bos: "${userQuestion}"\n\nData Layar Aktif:\n${screenContext}`,
+    },
+  ];
+
+  try {
+    const res = await fetch(`${clean}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        stream: true,
+        keep_alive: '15m',
+        options: { num_ctx: 4096, num_predict: 280 },
+        messages,
+      }),
+      signal: AbortSignal.timeout(35000),
+    });
+
+    if (!res.ok || !res.body) {
+      return { reply: '', usedOllama: false };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            message?: { content?: string };
+          };
+          if (parsed.message?.content) {
+            fullText += parsed.message.content;
+            onStreamChunk?.(fullText);
+          }
+        } catch {
+          // ignore partial line
+        }
+      }
+    }
+
+    const trimmedReply = fullText.trim();
+    if (!trimmedReply) {
+      return { reply: '', usedOllama: false };
+    }
+    return { reply: trimmedReply, usedOllama: true };
+  } catch {
+    return { reply: '', usedOllama: false };
+  }
+}

@@ -3,7 +3,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
 import os from 'os';
-import { BrowserWindow, clipboard, desktopCapturer, shell } from 'electron';
+import { BrowserWindow, clipboard, desktopCapturer, screen, shell } from 'electron';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -16,6 +16,30 @@ export interface WebLinkItem {
   snippet?: string;
   domain?: string;
   recommended?: boolean;
+  screenX?: number;
+  screenY?: number;
+  windowHwnd?: number;
+}
+
+export interface ScreenElementItem {
+  name: string;
+  type: 'link' | 'button';
+  url?: string;
+  x: number;
+  y: number;
+}
+
+export interface ScreenSnapshot {
+  success: boolean;
+  hwnd: number;
+  processName: string;
+  windowTitle: string;
+  url: string;
+  ocrText: string;
+  uiaText: string;
+  combinedText: string;
+  elements: ScreenElementItem[];
+  error?: string;
 }
 
 export interface WebPageDigest {
@@ -320,36 +344,75 @@ async function fetchDuckDuckGoResults(query: string, limit = 5): Promise<WebLink
         signal: AbortSignal.timeout(7000),
       }
     );
-    if (!res.ok) return [];
-    const html = await res.text();
-    const blocks = html.split(/(?=<div[^>]*class="[^"]*(?:result\s|links_main)[^"]*")/i);
     const items: WebLinkItem[] = [];
     const seen = new Set<string>();
 
-    for (const block of blocks) {
-      if (block.includes('result--ad') || block.includes('duckduckgo.com/y.js')) continue;
-      const titleMatch = block.match(
-        /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
-      );
-      if (!titleMatch) continue;
-      const cleanedUrl = cleanResultUrl(titleMatch[1]);
-      if (!cleanedUrl || seen.has(cleanedUrl)) continue;
-      const title = decodeHtmlEntities(titleMatch[2]);
-      if (!title) continue;
+    if (res.status === 200) {
+      const html = await res.text();
+      const blocks = html.split(/(?=<div[^>]*class="[^"]*(?:result\s|links_main)[^"]*")/i);
 
-      const snippetMatch = block.match(
-        /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i
-      );
-      const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]) : '';
-      seen.add(cleanedUrl);
-      items.push({
-        title,
-        url: cleanedUrl,
-        snippet,
-        domain: extractDomain(cleanedUrl),
-      });
-      if (items.length >= limit) break;
+      for (const block of blocks) {
+        if (block.includes('result--ad') || block.includes('duckduckgo.com/y.js')) continue;
+        const titleMatch = block.match(
+          /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+        );
+        if (!titleMatch) continue;
+        const cleanedUrl = cleanResultUrl(titleMatch[1]);
+        if (!cleanedUrl || seen.has(cleanedUrl)) continue;
+        const title = decodeHtmlEntities(titleMatch[2]);
+        if (!title) continue;
+
+        const snippetMatch = block.match(
+          /<(?:a|div)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div)>/i
+        );
+        const snippet = snippetMatch ? decodeHtmlEntities(snippetMatch[1]) : '';
+        seen.add(cleanedUrl);
+        items.push({
+          title,
+          url: cleanedUrl,
+          snippet,
+          domain: extractDomain(cleanedUrl),
+        });
+        if (items.length >= limit) break;
+      }
     }
+
+    if (items.length === 0) {
+      const liteRes = await fetch(
+        `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}&kl=id-id`,
+        {
+          headers: {
+            'User-Agent': BROWSER_UA,
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+          signal: AbortSignal.timeout(6500),
+        }
+      );
+      if (liteRes.status === 200) {
+        const liteHtml = await liteRes.text();
+        const linkRegex =
+          /<a[^>]*class="[^"]*result-link[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = linkRegex.exec(liteHtml)) !== null) {
+          const cleanedUrl = cleanResultUrl(m[1]);
+          if (!cleanedUrl || seen.has(cleanedUrl)) continue;
+          const title = decodeHtmlEntities(m[2]);
+          if (!title) continue;
+          const tail = liteHtml.slice(m.index, m.index + 1200);
+          const snipMatch = tail.match(/class="[^"]*result-snippet[^"]*"[^>]*>([\s\S]*?)<\/td>/i);
+          const snippet = snipMatch ? decodeHtmlEntities(snipMatch[1]) : '';
+          seen.add(cleanedUrl);
+          items.push({
+            title,
+            url: cleanedUrl,
+            snippet,
+            domain: extractDomain(cleanedUrl),
+          });
+          if (items.length >= limit) break;
+        }
+      }
+    }
+
     return items;
   } catch {
     return [];
@@ -418,6 +481,7 @@ async function fetchResultsViaHiddenWindow(query: string, limit = 5): Promise<We
       win.loadURL(url, { userAgent: BROWSER_UA }),
       new Promise<void>((resolve) => setTimeout(resolve, 7500)),
     ]);
+    await new Promise((r) => setTimeout(r, 700));
 
     const rawItems = (await Promise.race([
       win.webContents.executeJavaScript(`
@@ -883,6 +947,617 @@ export async function captureScreen(): Promise<ToolResult> {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal mengambil screenshot layar: ${msg}` };
   }
+}
+
+export async function readActiveScreen(): Promise<ScreenSnapshot> {
+  if (!isWindows) {
+    return {
+      success: false,
+      hwnd: 0,
+      processName: '',
+      windowTitle: '',
+      url: '',
+      ocrText: '',
+      uiaText: '',
+      combinedText: '',
+      elements: [],
+      error: 'Baca layar aktif hanya berjalan di Windows.',
+    };
+  }
+
+  let tmpShotPng = '';
+  const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+
+  try {
+    try {
+      for (const w of hiddenWins) {
+        w.setIgnoreMouseEvents(true);
+        w.setOpacity(0);
+      }
+      if (hiddenWins.length > 0) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+
+      const primary = screen.getPrimaryDisplay();
+      const sf = primary.scaleFactor || 1;
+      const thumbW = Math.min(1920, Math.max(800, Math.round(primary.size.width * sf)));
+      const thumbH = Math.min(1080, Math.max(600, Math.round(primary.size.height * sf)));
+
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: thumbW, height: thumbH },
+      });
+      if (sources.length > 0) {
+        tmpShotPng = path.join(
+          os.tmpdir(),
+          `ultron_ocr_full_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.png`
+        );
+        await fs.writeFile(tmpShotPng, sources[0].thumbnail.toPNG());
+      }
+    } finally {
+      for (const w of hiddenWins) {
+        if (!w.isDestroyed()) {
+          w.setOpacity(1);
+          w.setIgnoreMouseEvents(false);
+        }
+      }
+    }
+
+    const safeShotPath = tmpShotPng.replace(/'/g, "''");
+    const skipPid = process.pid;
+
+    const psScript = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public class ScreenInspector {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+  public static IntPtr FindTopNonUltronWindow(int skipPid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") {
+        return true;
+      }
+
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title)) return true;
+      if (title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      int w = r.Right - r.Left;
+      int h = r.Bottom - r.Top;
+      if (w < 260 || h < 180 || r.Right <= 0 || r.Bottom <= 0) return true;
+
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+[ScreenInspector]::SetProcessDPIAware() | Out-Null
+
+$skipPid = ${skipPid}
+$shotPath = '${safeShotPath}'
+$targetHwnd = [ScreenInspector]::FindTopNonUltronWindow($skipPid)
+
+if ($targetHwnd -eq [IntPtr]::Zero) {
+  @{
+    hwnd = 0
+    processName = ""
+    windowTitle = ""
+    url = ""
+    ocrText = ""
+    uiaText = ""
+    elements = @()
+  } | ConvertTo-Json -Compress
+  exit 0
+}
+
+$targetPid = 0
+[ScreenInspector]::GetWindowThreadProcessId($targetHwnd, [ref]$targetPid) | Out-Null
+$procName = ""
+try {
+  $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+  if ($p) { $procName = $p.ProcessName }
+} catch {}
+
+$sbTitle = New-Object System.Text.StringBuilder 512
+[ScreenInspector]::GetWindowText($targetHwnd, $sbTitle, 512) | Out-Null
+$winTitle = $sbTitle.ToString().Trim()
+
+$rect = New-Object ScreenInspector+RECT
+[ScreenInspector]::GetWindowRect($targetHwnd, [ref]$rect) | Out-Null
+
+$browserUrl = ""
+$elements = New-Object System.Collections.Generic.List[object]
+$uiaSnippets = New-Object System.Collections.Generic.List[string]
+
+try {
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($targetHwnd)
+
+  if ($procName -match 'chrome|msedge|brave|opera|vivaldi|firefox') {
+    $editCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::Edit
+    )
+    $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+    foreach ($ed in $edits) {
+      if ($sw.ElapsedMilliseconds -gt 1200) { break }
+      $eName = ($ed.Current.Name + " " + $ed.Current.AutomationId).ToLower()
+      if ($eName -match 'address|alamat|search|url|bilah|cari|location') {
+        $vp = $null
+        if ($ed.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+          $val = ($vp.Current.Value + "").Trim()
+          if ($val) {
+            if ($val -match '^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*|\\?.*)?$' -and $val -notmatch '^https?://') {
+              $val = "https://$val"
+            }
+            $browserUrl = $val
+            break
+          }
+        }
+      }
+    }
+  }
+
+  $linkCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Hyperlink
+  )
+  $links = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $linkCond)
+  $scanCount = 0
+  $keptLinks = 0
+  foreach ($lnk in $links) {
+    $scanCount++
+    if ($scanCount -gt 120 -or $keptLinks -ge 40 -or $sw.ElapsedMilliseconds -gt 2400) { break }
+    try {
+      if ($lnk.Current.IsOffscreen) { continue }
+      $nm = ($lnk.Current.Name + "").Trim() -replace '\\s+', ' '
+      if ($nm.Length -lt 4) { continue }
+      $br = $lnk.Current.BoundingRectangle
+      if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+      $cx = [int]($br.Left + ($br.Width / 2))
+      $cy = [int]($br.Top + ($br.Height / 2))
+      if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+      $href = ""
+      $vp = $null
+      if ($lnk.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+        $v = ($vp.Current.Value + "").Trim()
+        if ($v -match '^https?://') { $href = $v }
+      }
+      $elements.Add(@{
+        name = $nm
+        type = "link"
+        url = $href
+        x = $cx
+        y = $cy
+      })
+      $keptLinks++
+    } catch {}
+  }
+
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $btns = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  $scanBtn = 0
+  $keptBtns = 0
+  foreach ($btn in $btns) {
+    $scanBtn++
+    if ($scanBtn -gt 80 -or $keptBtns -ge 25 -or $sw.ElapsedMilliseconds -gt 3200) { break }
+    try {
+      if ($btn.Current.IsOffscreen) { continue }
+      $nm = ($btn.Current.Name + "").Trim() -replace '\\s+', ' '
+      if ($nm.Length -lt 2) { continue }
+      $br = $btn.Current.BoundingRectangle
+      if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+      $cx = [int]($br.Left + ($br.Width / 2))
+      $cy = [int]($br.Top + ($br.Height / 2))
+      if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+      $elements.Add(@{
+        name = $nm
+        type = "button"
+        url = ""
+        x = $cx
+        y = $cy
+      })
+      $keptBtns++
+    } catch {}
+  }
+
+  $txtCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Text
+  )
+  $txts = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $txtCond)
+  $scanTxt = 0
+  $keptTxt = 0
+  $accLen = 0
+  foreach ($t in $txts) {
+    $scanTxt++
+    if ($scanTxt -gt 80 -or $keptTxt -ge 50 -or $accLen -ge 1800 -or $sw.ElapsedMilliseconds -gt 4200) { break }
+    try {
+      if ($t.Current.IsOffscreen) { continue }
+      $s = ($t.Current.Name + "").Trim() -replace '\\s+', ' '
+      if ($s.Length -lt 2) { continue }
+      $uiaSnippets.Add($s)
+      $keptTxt++
+      $accLen += $s.Length + 1
+    } catch {}
+  }
+} catch {}
+
+$ocrText = ""
+$cropPng = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ultron_ocr_crop_" + [Guid]::NewGuid().ToString("N") + ".png")
+try {
+  $phys = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $croppedOk = $false
+
+  if ($shotPath -and (Test-Path $shotPath)) {
+    $fullBmp = [System.Drawing.Bitmap]::FromFile($shotPath)
+    $scaleX = $fullBmp.Width / [double][Math]::Max(1, $phys.Width)
+    $scaleY = $fullBmp.Height / [double][Math]::Max(1, $phys.Height)
+    $cx = [Math]::Max(0, [int][Math]::Floor(($rect.Left - $phys.Left) * $scaleX))
+    $cy = [Math]::Max(0, [int][Math]::Floor(($rect.Top - $phys.Top) * $scaleY))
+    $cw = [Math]::Min($fullBmp.Width - $cx, [int][Math]::Ceiling(($rect.Right - $rect.Left) * $scaleX))
+    $ch = [Math]::Min($fullBmp.Height - $cy, [int][Math]::Ceiling(($rect.Bottom - $rect.Top) * $scaleY))
+    if ($cw -gt 40 -and $ch -gt 40) {
+      $cropBmp = $fullBmp.Clone((New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), $fullBmp.PixelFormat)
+      $cropBmp.Save($cropPng, [System.Drawing.Imaging.ImageFormat]::Png)
+      $cropBmp.Dispose()
+      $croppedOk = $true
+    }
+    $fullBmp.Dispose()
+  }
+
+  if (-not $croppedOk) {
+    $cLeft = [Math]::Max($phys.Left, $rect.Left)
+    $cTop = [Math]::Max($phys.Top, $rect.Top)
+    $cRight = [Math]::Min($phys.Right, $rect.Right)
+    $cBottom = [Math]::Min($phys.Bottom, $rect.Bottom)
+    $cw = $cRight - $cLeft
+    $ch = $cBottom - $cTop
+    if ($cw -gt 40 -and $ch -gt 40) {
+      $capBmp = New-Object System.Drawing.Bitmap($cw, $ch)
+      $gfx = [System.Drawing.Graphics]::FromImage($capBmp)
+      $gfx.CopyFromScreen($cLeft, $cTop, 0, 0, $capBmp.Size)
+      $gfx.Dispose()
+      $capBmp.Save($cropPng, [System.Drawing.Imaging.ImageFormat]::Png)
+      $capBmp.Dispose()
+      $croppedOk = $true
+    }
+  }
+
+  if ($croppedOk -and (Test-Path $cropPng)) {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+      $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1'
+    })[0]
+    function Await-WinRT($WinRtTask, $ResultType) {
+      $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
+      $netTask = $asTask.Invoke($null, @($WinRtTask))
+      $netTask.Wait(-1) | Out-Null
+      return $netTask.Result
+    }
+
+    [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
+    [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
+    [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
+    [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+    [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null
+
+    $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+    if (-not $ocrEngine) {
+      $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new("en-US"))
+    }
+    if ($ocrEngine) {
+      $storageFile = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($cropPng)) ([Windows.Storage.StorageFile])
+      $stream = Await-WinRT ($storageFile.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+      $decoder = Await-WinRT ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+      $softBmp = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+      $ocrRes = Await-WinRT ($ocrEngine.RecognizeAsync($softBmp)) ([Windows.Media.Ocr.OcrResult])
+      if ($ocrRes -and $ocrRes.Lines) {
+        $ocrLines = @($ocrRes.Lines | ForEach-Object { $_.Text })
+        $ocrText = ($ocrLines -join "\`n").Trim()
+      }
+      if ($softBmp) { $softBmp.Dispose() }
+      if ($stream) { $stream.Dispose() }
+    }
+  }
+} catch {} finally {
+  if (Test-Path $cropPng) { Remove-Item $cropPng -ErrorAction SilentlyContinue }
+}
+
+$uiaText = ($uiaSnippets -join " ").Trim()
+if ($uiaText.Length -gt 1800) { $uiaText = $uiaText.Substring(0, 1800) }
+if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
+
+@{
+  hwnd = [long]$targetHwnd
+  processName = $procName
+  windowTitle = $winTitle
+  url = $browserUrl
+  ocrText = $ocrText
+  uiaText = $uiaText
+  elements = @($elements)
+} | ConvertTo-Json -Depth 5 -Compress
+`;
+
+    const rawJson = await runPowerShellRaw(psScript, 15000);
+    if (!rawJson) {
+      return {
+        success: false,
+        hwnd: 0,
+        processName: '',
+        windowTitle: '',
+        url: '',
+        ocrText: '',
+        uiaText: '',
+        combinedText: '',
+        elements: [],
+        error: 'Tidak ada jendela aplikasi aktif yang terbaca di layar.',
+      };
+    }
+
+    const jsonStart = rawJson.indexOf('{');
+    const jsonStr = jsonStart >= 0 ? rawJson.slice(jsonStart) : rawJson;
+    const parsed = JSON.parse(jsonStr) as {
+      hwnd?: number;
+      processName?: string;
+      windowTitle?: string;
+      url?: string;
+      ocrText?: string;
+      uiaText?: string;
+      elements?: ScreenElementItem[] | ScreenElementItem;
+    };
+
+    const hwnd = Number(parsed.hwnd || 0);
+    if (!hwnd) {
+      return {
+        success: false,
+        hwnd: 0,
+        processName: '',
+        windowTitle: '',
+        url: '',
+        ocrText: '',
+        uiaText: '',
+        combinedText: '',
+        elements: [],
+        error: 'Tidak ada aplikasi lain yang sedang terbuka di layar Bos.',
+      };
+    }
+
+    const elements = Array.isArray(parsed.elements)
+      ? parsed.elements
+      : parsed.elements
+        ? [parsed.elements]
+        : [];
+    const ocrText = (parsed.ocrText || '').trim();
+    const uiaText = (parsed.uiaText || '').trim();
+
+    let combinedText = ocrText;
+    if (!combinedText) {
+      combinedText = uiaText;
+    } else if (ocrText.length < 240 && uiaText) {
+      combinedText = `${ocrText}\n${uiaText}`;
+    }
+    combinedText = combinedText.slice(0, 2800);
+
+    return {
+      success: true,
+      hwnd,
+      processName: (parsed.processName || '').trim(),
+      windowTitle: (parsed.windowTitle || '').trim(),
+      url: (parsed.url || '').trim(),
+      ocrText,
+      uiaText,
+      combinedText,
+      elements,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      success: false,
+      hwnd: 0,
+      processName: '',
+      windowTitle: '',
+      url: '',
+      ocrText: '',
+      uiaText: '',
+      combinedText: '',
+      elements: [],
+      error: `Gagal membaca layar aktif: ${msg}`,
+    };
+  } finally {
+    if (tmpShotPng) {
+      await fs.unlink(tmpShotPng).catch(() => {});
+    }
+  }
+}
+
+export async function clickScreenPoint(
+  x: number,
+  y: number,
+  targetHwnd?: number
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Klik layar hanya berjalan di Windows.' };
+  }
+  try {
+    const safeHwnd = targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : 0;
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class ClickHelper {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+}
+"@
+[ClickHelper]::SetProcessDPIAware() | Out-Null
+$hwnd = [IntPtr]${safeHwnd}
+if ($hwnd -ne [IntPtr]::Zero) {
+  if ([ClickHelper]::IsIconic($hwnd)) { [ClickHelper]::ShowWindow($hwnd, 9) | Out-Null }
+  [ClickHelper]::SetForegroundWindow($hwnd) | Out-Null
+  Start-Sleep -Milliseconds 180
+}
+[ClickHelper]::SetCursorPos(${Math.round(x)}, ${Math.round(y)}) | Out-Null
+Start-Sleep -Milliseconds 50
+[ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+Write-Output "CLICKED"
+`;
+    await runPowerShellRaw(psScript, 8000);
+    return { success: true, output: `Berhasil klik di layar (${Math.round(x)}, ${Math.round(y)}).` };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal klik di layar: ${msg}` };
+  }
+}
+
+export function inferTopicFromScreen(snapshot: ScreenSnapshot): string {
+  if (snapshot.url) {
+    try {
+      const parsed = new URL(
+        /^https?:\/\//i.test(snapshot.url) ? snapshot.url : `https://${snapshot.url}`
+      );
+      const q =
+        parsed.searchParams.get('q') ||
+        parsed.searchParams.get('query') ||
+        parsed.searchParams.get('search_query') ||
+        parsed.searchParams.get('p');
+      if (q && q.trim()) {
+        return q.trim();
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  const title = (snapshot.windowTitle || '').trim();
+  if (!title) return '';
+
+  const searchTitleMatch = title.match(
+    /^(.+?)\s*[-–|]\s*(?:Google Search|Penelusuran Google|Bing|DuckDuckGo|Yahoo Search|Search)\b/i
+  );
+  if (searchTitleMatch?.[1]) {
+    return searchTitleMatch[1].trim();
+  }
+
+  if (/(chrome|msedge|brave|firefox|opera|vivaldi)/i.test(snapshot.processName || '')) {
+    const cleaned = title
+      .replace(
+        /\s*[-–|]\s*(?:Google Chrome|Microsoft[\u200B\s]*Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$/i,
+        ''
+      )
+      .trim();
+    if (
+      cleaned &&
+      !/^(new tab|tab baru|google|bing|start page|halaman baru|home)$/i.test(cleaned)
+    ) {
+      return cleaned;
+    }
+  }
+
+  return '';
+}
+
+const SCREEN_NAV_NOISE_REGEX =
+  /^(skip to|lewati ke|accessibility|aksesibilitas|sign in|masuk|login|google|all|semua|images|gambar|videos|video|news|berita|shopping|belanja|maps|peta|more|lainnya|tools|alat|settings|setelan|privacy|privasi|terms|persyaratan|about|tentang|help|bantuan|feedback|masukan|next|berikutnya|previous|sebelumnya|search|telusuri|filters|filter|\d+)$/i;
+
+export function extractScreenWebLinks(snapshot: ScreenSnapshot): WebLinkItem[] {
+  const items: WebLinkItem[] = [];
+  const seen = new Set<string>();
+
+  for (const el of snapshot.elements || []) {
+    if (el.type !== 'link') continue;
+    const title = (el.name || '').trim();
+    if (!title || SCREEN_NAV_NOISE_REGEX.test(title)) continue;
+
+    const rawUrl = (el.url || '').trim();
+    const lowUrl = rawUrl.toLowerCase();
+    if (
+      lowUrl.startsWith('javascript:') ||
+      lowUrl.includes('google.com/search') ||
+      lowUrl.includes('accounts.google.com') ||
+      lowUrl.includes('support.google.com') ||
+      lowUrl.includes('policies.google.com') ||
+      lowUrl.includes('bing.com/search') ||
+      lowUrl.includes('bing.com/ck')
+    ) {
+      continue;
+    }
+
+    const hasHttp = /^https?:\/\//i.test(rawUrl);
+    if (!hasHttp && title.length < 12) continue;
+
+    const finalUrl = hasHttp ? rawUrl : `screen-click://${el.x},${el.y}`;
+    const dedupeKey = hasHttp ? finalUrl.toLowerCase() : title.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    items.push({
+      title,
+      url: finalUrl,
+      domain: hasHttp ? extractDomain(finalUrl) : 'Klik di layar',
+      screenX: el.x,
+      screenY: el.y,
+      windowHwnd: snapshot.hwnd,
+    });
+
+    if (items.length >= 8) break;
+  }
+
+  return items;
 }
 
 export async function openLocalPath(

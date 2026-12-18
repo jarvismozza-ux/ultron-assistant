@@ -2,9 +2,12 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import {
+  clickScreenPoint,
+  extractScreenWebLinks,
   fetchPageContent,
   getClipboardText,
   getSystemStats,
+  inferTopicFromScreen,
   lockWorkstation,
   mediaControl,
   minimizeAllWindows,
@@ -13,7 +16,9 @@ import {
   openUrl,
   playMusic,
   rankRecommendedLinks,
+  readActiveScreen,
   saveScreenshotToPictures,
+  ScreenSnapshot,
   searchLocalFiles,
   searchWeb,
   searchWebSmart,
@@ -27,7 +32,12 @@ import {
   hideEmbeddedChatGpt,
   showEmbeddedChatGpt,
 } from './chatgptEmbed';
-import { LocalChatMessage, streamLocalChat, summarizeWebResearch } from './localChat';
+import {
+  analyzeScreenWithOllama,
+  LocalChatMessage,
+  streamLocalChat,
+  summarizeWebResearch,
+} from './localChat';
 import type { ToolEvent } from './preload';
 
 export interface SkillRunContext {
@@ -60,6 +70,7 @@ let pendingSlot: PendingSlot = null;
 let lastFoundFiles: string[] = [];
 let lastWebResults: WebLinkItem[] = [];
 let lastWebQuery = '';
+let lastScreenSnapshot: ScreenSnapshot | null = null;
 const NOTES_FILE = path.join(os.homedir(), '.ultron-notes.json');
 
 const TYPO_DICTIONARY = [
@@ -102,6 +113,12 @@ const TYPO_DICTIONARY = [
   'website',
   'google',
   'browser',
+  'layar',
+  'screen',
+  'klik',
+  'pencet',
+  'jelasin',
+  'halaman',
 ];
 
 const SHORT_TYPOS: Record<string, string> = {
@@ -226,6 +243,22 @@ function trimSentence(text: string, maxLen = 220): string {
   return `${(lastSpace > 40 ? slice.slice(0, lastSpace) : slice).trim()}...`;
 }
 
+function extractCleanResearchTopic(lower: string): string {
+  return cleanFiller(
+    lower.replace(
+      /\b(cari|cariin|carikan|nyari|search|googling|telusuri|telusur|jelajahi|eksplor|explore|riset|selidiki|bandingin|bandingkan|pilihin|pilih|buka|bukain|bukakan|open|klik|pencet|cek|cekin|baca|lihat|liat|mana|yang|yg|paling|rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|review|populer|unggulan|tadi|hasil|hasilnya|dari|di|d|ada|google|browser|chrome|edge|internet|layar|screen|halaman|tab|web|website|websitenya|webnya|situs|situsnya|link|linknya|dong|coba|tolong|aja|nih|tuh|bro|bos|ultron|aku|ku|saya|mau|pengen|butuh|ini|itu|nya)\b/gi,
+      ' '
+    )
+  );
+}
+
+async function openOrClickLink(link: WebLinkItem): Promise<ToolResult> {
+  if (link.url.startsWith('screen-click://') && link.screenX && link.screenY) {
+    return clickScreenPoint(link.screenX, link.screenY, link.windowHwnd);
+  }
+  return openUrl(link.url);
+}
+
 async function executeWebResearch(
   query: string,
   existingResults: WebLinkItem[],
@@ -236,6 +269,7 @@ async function executeWebResearch(
   const results = existingResults.length > 0 ? existingResults : await searchWebSmart(query, 5);
 
   if (results.length === 0) {
+    lastWebQuery = query;
     await searchWeb(query, 'google');
     return {
       success: true,
@@ -279,7 +313,7 @@ async function executeWebResearch(
   lastWebResults = finalLinks;
   lastWebQuery = query;
 
-  await openUrl(best.url);
+  await openOrClickLink(best);
 
   if (ctx?.enableLocalAiChat) {
     const aiRes = await summarizeWebResearch(
@@ -326,6 +360,241 @@ async function executeWebResearch(
   };
 }
 
+async function executeScreenAwareRecommendation(
+  userQuestion: string,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  ctx?.onStreamChunk?.('👁️ Lagi baca layar aktif kamu dulu Bos...');
+  const snap = await readActiveScreen();
+  lastScreenSnapshot = snap;
+
+  const screenLinks = snap.success ? extractScreenWebLinks(snap) : [];
+  const screenTopic = snap.success ? inferTopicFromScreen(snap) : '';
+  const isBrowser = /(chrome|msedge|brave|firefox|opera|vivaldi)/i.test(snap.processName || '');
+
+  if (snap.success && isBrowser) {
+    const httpScreenLinks = screenLinks.filter((l) => /^https?:\/\//i.test(l.url));
+    if (httpScreenLinks.length > 0) {
+      const topic = screenTopic || lastWebQuery || snap.windowTitle;
+      return executeWebResearch(topic, httpScreenLinks, null, ctx);
+    }
+
+    if (screenLinks.length > 0) {
+      const topic = screenTopic || lastWebQuery || snap.windowTitle;
+      const ranked = rankRecommendedLinks(topic, screenLinks);
+      const best: WebLinkItem = { ...ranked[0], recommended: true };
+      const finalLinks: WebLinkItem[] = [
+        best,
+        ...ranked
+          .filter((r) => r.url !== best.url || r.title !== best.title)
+          .map((r) => ({ ...r, recommended: false })),
+      ];
+      lastWebResults = finalLinks;
+      lastWebQuery = topic;
+
+      if (best.screenX && best.screenY) {
+        await clickScreenPoint(best.screenX, best.screenY, snap.hwnd);
+      }
+
+      if (ctx?.enableLocalAiChat) {
+        const aiRes = await analyzeScreenWithOllama(
+          ctx.ollamaUrl || 'http://127.0.0.1:11434',
+          ctx.ollamaModel || 'qwen2.5:3b',
+          `${userQuestion} (Aku sudah klik hasil #1: ${best.title})`,
+          snap,
+          finalLinks,
+          ctx.onStreamChunk
+        );
+        if (aiRes.usedOllama && aiRes.reply) {
+          return {
+            success: true,
+            output: aiRes.reply,
+            links: finalLinks,
+          };
+        }
+      }
+
+      return {
+        success: true,
+        output: `Beres Bos! Dari layar ${snap.processName} ("${topic}"), langsung aku klik yang paling rekomen: **${best.title}**.\nKlik kartu di bawah buat pilih opsi lain, atau bilang "buka nomor 2"!`,
+        links: finalLinks,
+      };
+    }
+
+    if (screenTopic) {
+      const canReuseCached =
+        lastWebResults.length > 0 &&
+        lastWebQuery.toLowerCase() === screenTopic.toLowerCase();
+      return executeWebResearch(
+        screenTopic,
+        canReuseCached ? [...lastWebResults] : [],
+        null,
+        ctx
+      );
+    }
+  }
+
+  if (lastWebResults.length > 0) {
+    return executeWebResearch(lastWebQuery, [...lastWebResults], null, ctx);
+  }
+  if (lastWebQuery) {
+    return executeWebResearch(lastWebQuery, [], null, ctx);
+  }
+
+  if (snap.success && snap.combinedText.length >= 40) {
+    if (ctx?.enableLocalAiChat) {
+      const aiRes = await analyzeScreenWithOllama(
+        ctx.ollamaUrl || 'http://127.0.0.1:11434',
+        ctx.ollamaModel || 'qwen2.5:3b',
+        userQuestion,
+        snap,
+        screenLinks,
+        ctx.onStreamChunk
+      );
+      if (aiRes.usedOllama && aiRes.reply) {
+        return {
+          success: true,
+          output: aiRes.reply,
+          ...(screenLinks.length > 0 ? { links: screenLinks.slice(0, 6) } : {}),
+        };
+      }
+    }
+
+    const excerpt = trimSentence(snap.combinedText, 380);
+    return {
+      success: true,
+      output: `Aku lagi baca layar **${snap.processName}** (${snap.windowTitle}):\n\n${excerpt}`,
+      ...(screenLinks.length > 0 ? { links: screenLinks.slice(0, 6) } : {}),
+    };
+  }
+
+  pendingSlot = 'web_research';
+  return {
+    success: true,
+    output:
+      'Mau aku telusurin & cariin rekomendasi apa nih Bos? Sebut topiknya aja (misal "hotel di Bali")!',
+  };
+}
+
+async function executeReadScreen(
+  userQuestion: string,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  ctx?.onStreamChunk?.('👁️ Lagi membaca isi layar kamu Bos...');
+  const snap = await readActiveScreen();
+  if (!snap.success) {
+    return {
+      success: false,
+      output: snap.error || 'Gagal membaca layar aktif Bos.',
+    };
+  }
+
+  lastScreenSnapshot = snap;
+  const screenLinks = extractScreenWebLinks(snap);
+  const topic = inferTopicFromScreen(snap);
+  if (screenLinks.length > 0) {
+    lastWebResults = screenLinks;
+    lastWebQuery = topic || snap.windowTitle;
+  } else if (topic) {
+    lastWebQuery = topic;
+  }
+
+  if (ctx?.enableLocalAiChat) {
+    const aiRes = await analyzeScreenWithOllama(
+      ctx.ollamaUrl || 'http://127.0.0.1:11434',
+      ctx.ollamaModel || 'qwen2.5:3b',
+      userQuestion,
+      snap,
+      screenLinks,
+      ctx.onStreamChunk
+    );
+    if (aiRes.usedOllama && aiRes.reply) {
+      return {
+        success: true,
+        output: aiRes.reply,
+        ...(screenLinks.length > 0 ? { links: screenLinks.slice(0, 6) } : {}),
+      };
+    }
+  }
+
+  const excerpt = trimSentence(snap.combinedText || '(teks tidak terdeteksi)', 450);
+  const lines = [
+    `👁️ **Layar Aktif:** ${snap.processName || 'App'} — ${snap.windowTitle}`,
+    snap.url ? `🌐 URL: ${snap.url}` : '',
+    `\nIsi yang terbaca:\n${excerpt}`,
+    screenLinks.length > 0
+      ? `\nKetemu ${screenLinks.length} link di layar — klik kartunya di bawah, atau bilang "telusuri yg rekomen"!`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    success: true,
+    output: lines,
+    ...(screenLinks.length > 0 ? { links: screenLinks.slice(0, 6) } : {}),
+  };
+}
+
+async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
+  const liveSnap = await readActiveScreen();
+  const snap = liveSnap.success ? liveSnap : lastScreenSnapshot;
+  if (!snap || !snap.success) {
+    return {
+      success: false,
+      output: liveSnap.error || 'Tidak ada layar aplikasi yang terbaca untuk diklik Bos.',
+    };
+  }
+  lastScreenSnapshot = snap;
+
+  const queryLow = targetLabel.toLowerCase();
+  const tokens = queryLow
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ''))
+    .filter((t) => t.length >= 2);
+
+  let bestEl: ScreenSnapshot['elements'][number] | null = null;
+  let bestScore = 0;
+
+  for (const el of snap.elements || []) {
+    const elLow = (el.name || '').toLowerCase();
+    if (!elLow) continue;
+    let score = 0;
+    if (elLow === queryLow) score += 20;
+    else if (elLow.includes(queryLow)) score += 12;
+    for (const tk of tokens) {
+      if (elLow.includes(tk)) score += 4;
+    }
+    if (el.type === 'button') score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      bestEl = el;
+    }
+  }
+
+  if (!bestEl || bestScore === 0) {
+    return {
+      success: false,
+      output: `Elemen "${targetLabel}" gak kelihatan di layar ${snap.processName || 'aktif'} saat ini Bos.`,
+    };
+  }
+
+  if (bestEl.url && /^https?:\/\//i.test(bestEl.url)) {
+    await openUrl(bestEl.url);
+    return {
+      success: true,
+      output: `Beres Bos! Langsung aku bukain "${bestEl.name}" (${bestEl.url})!`,
+    };
+  }
+
+  const clickRes = await clickScreenPoint(bestEl.x, bestEl.y, snap.hwnd);
+  if (!clickRes.success) return clickRes;
+  return {
+    success: true,
+    output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}.`,
+  };
+}
+
 const WEB_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   yt: 'https://www.youtube.com',
@@ -345,6 +614,7 @@ const WEB_SHORTCUTS: Record<string, string> = {
 
 export const SKILL_LIST_INFO = [
   '• Telepon ChatGPT: "telepon ChatGPT" / "pengen ngobrol sama GPT"',
+  '• Baca & klik isi layar: "baca layar ini", "telusuri yg rekomen" (otomatis baca Chrome/layar), "klik <nama link/tombol>"',
   '• Riset & telusuri web pintar: "cariin hotel di Bali" → "telusuri yg rekomen" / "buka nomor 1"',
   '• Putar lagu (latar): "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
   '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
@@ -656,6 +926,67 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
+  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka di layar", "pencet tombol login")
+  const clickMatch = lower.match(/^(?:tolong\s+|coba\s+)?(?:klik|pencet|tekan|click)\s+(.+)/i);
+  const pickedNumForWeb = parsePickedIndex(lower);
+  if (
+    clickMatch &&
+    !(pickedNumForWeb > 0 && lastWebResults.length > 0 && /\b(nomor|no|pilihan|hasil)\b|\b\d+\b/.test(lower))
+  ) {
+    const targetLabel = cleanFiller(
+      clickMatch[1].replace(/\b(tombol|button|link|web|menu|tulisan|di\s*layar|pada\s*layar|di\s*chrome|di\s*browser)\b/gi, ' ')
+    );
+    if (targetLabel) {
+      return {
+        skillId: 'click_on_screen',
+        toolName: 'click_on_screen',
+        args: { target: targetLabel },
+        nextPendingSlot: null,
+        run: async () => executeClickOnScreen(targetLabel),
+        formatReply: (res) => res.output,
+      };
+    }
+  }
+
+  // 7a. Read & Analyze Active Screen ("baca layar ini", "apa yang ada di layar", "error di layar kenapa")
+  const isScreenControlCmd = /\b(screenshot|tangkapan layar|kunci|lock|minimize|minimise|bersihin|kosongin)\b/i.test(
+    lower
+  );
+  const wantsReadScreen =
+    /\b(baca|lihat|liat|cek|cekin|intip|scan|analisa|analisis|jelasin|jelaskan|rangkum|terjemahin|translate)\s+(?:isi\s+)?(?:layar|screen|halaman|tab|chrome|browser|monitor|tampilan)\b/i.test(
+      lower
+    ) ||
+    /\b(di\s*layar|pada\s*layar|layar\s*ku|layarku|layar\s*ini|halaman\s*ini|tab\s*ini|web\s*ini)\b/i.test(
+      lower
+    ) ||
+    /\b(lagi\s+buka\s+apa|apa\s+(?:yang|yg)\s+(?:ada\s+)?di\s+layar|ini\s+error\s+(?:apa|kenapa)|kenapa\s+error\s+ini)\b/i.test(
+      lower
+    );
+  if (!isScreenControlCmd && wantsReadScreen) {
+    const alsoWantsRecommendOpen =
+      /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|bukain|buka|telusuri|telusur)\b/i.test(
+        lower
+      ) && !/\b(baca\s+layar\s+ini$|^baca\s+layar$)/i.test(lower);
+    if (alsoWantsRecommendOpen) {
+      return {
+        skillId: 'web_research_screen_or_followup',
+        toolName: 'web_research',
+        args: { source: 'active_screen', query: raw },
+        nextPendingSlot: 'pick_web',
+        run: async (ctx) => executeScreenAwareRecommendation(raw, ctx),
+        formatReply: (res) => res.output,
+      };
+    }
+    return {
+      skillId: 'read_screen',
+      toolName: 'read_screen',
+      args: { question: raw },
+      nextPendingSlot: 'pick_web',
+      run: async (ctx) => executeReadScreen(raw, ctx),
+      formatReply: (res) => res.output,
+    };
+  }
+
   // 7. Direct Open File (e.g. "buka file laporan", "buka xls gaji", "bukain file word skripsi")
   const hasOpenVerb = /\b(buka|bukain|bukakan|open|jalankan|jalanin)\b/i.test(lower);
   const hasFileTypeWord =
@@ -772,13 +1103,18 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 7c. Follow-up on recent Smart Web Search results ("telusuri yg rekomen", "buka web yang ada d google", "buka nomor 2", "telusuri nomor 1")
+  // 7c. Follow-up on recent Smart Web Search / Screen results ("telusuri yg rekomen", "buka web yang ada d google", "buka nomor 2", "telusuri nomor 1")
   const mentionsOtherDomain =
     /\b(file|folder|dokumen|explorer|lagu|musik|chatgpt|gpt|catatan|note)\b/i.test(lower);
   if (lastWebResults.length > 0 && !mentionsOtherDomain) {
-    // 1. Explicit "buka di google" / "lihat di google"
+    // 1. Explicit "buka di google" / "lihat di google" (without asking for recommendation)
     if (
-      /\b(buka|bukain|lihat|tampilkan|cek)\s+(?:hasil(?:nya)?\s+)?(?:di|d)\s*google\b/i.test(lower)
+      /\b(buka|bukain|lihat|tampilkan|cek)\s+(?:hasil(?:nya)?\s+)?(?:di|d)\s*google\b/i.test(
+        lower
+      ) &&
+      !/\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|telusuri|telusur)\b/i.test(
+        lower
+      )
     ) {
       const q = lastWebQuery;
       return {
@@ -824,7 +1160,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         toolName: 'open_url',
         args: { url: chosen.url, title: chosen.title },
         nextPendingSlot: 'pick_web',
-        run: async () => openUrl(chosen.url),
+        run: async () => openOrClickLink(chosen),
         formatReply: (res) =>
           res.success
             ? `Beres Bos! Langsung aku bukain nomor ${pickedWebIdx}: **${chosen.title}** (${chosen.domain || chosen.url})!`
@@ -833,31 +1169,25 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
 
     // 4. Follow-up recommended research/open
-    const residualTopic = cleanFiller(
-      lower.replace(
-        /\b(telusuri|telusur|jelajahi|eksplor|explore|riset|selidiki|bandingin|bandingkan|pilihin|pilih|buka|bukain|bukakan|open|cek|baca|lihat|cari|cariin|carikan|nyari|mana|yang|yg|paling|rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|populer|unggulan|tadi|hasil|hasilnya|dari|di|d|ada|google|web|website|websitenya|webnya|situs|situsnya|link|linknya|dong|coba|tolong|aja|nih|tuh|bro|bos|nya)\b/gi,
-        ' '
-      )
-    );
-    const hasFollowupCue = /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|telusuri|telusur|jelajahi|bandingin|bandingkan|pilihin|hasil|google|web|website|situs|link)\b/i.test(
+    const residualTopic = extractCleanResearchTopic(lower);
+    const hasFollowupCue = /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|telusuri|telusur|jelajahi|bandingin|bandingkan|pilihin|pilih|hasil|google|web|website|websitenya|webnya|situs|situsnya|link|linknya)\b/i.test(
       lower
     );
     const isPlainOpenGoogle = /^(?:tolong\s+)?(?:buka|bukain|open)\s+google$/i.test(lower);
     if (!residualTopic && hasFollowupCue && !isPlainOpenGoogle) {
-      const querySnapshot = lastWebQuery;
-      const resultsSnapshot = [...lastWebResults];
       return {
-        skillId: 'web_research_followup',
+        skillId: 'web_research_screen_or_followup',
         toolName: 'web_research',
-        args: { query: querySnapshot },
+        args: { source: 'screen_or_memory', query: lastWebQuery },
         nextPendingSlot: 'pick_web',
-        run: async (ctx) => executeWebResearch(querySnapshot, resultsSnapshot, null, ctx),
+        run: async (ctx) => executeScreenAwareRecommendation(raw, ctx),
         formatReply: (res) => res.output,
       };
     }
   }
 
-  // 7d. One-Shot Deep Research ("cariin hotel yg rekomen di Bandung", "rekomendasi laptop 10 jutaan")
+  // 7d. One-Shot Deep Research OR Screen-Aware Follow-up when lastWebResults is empty (NEVER search bare "rekomendasi"!)
+  const cleanTopic = extractCleanResearchTopic(lower);
   const wantsResearchVerb = /\b(telusuri|telusur|jelajahi|eksplor|explore|riset|rekomendasi|rekomen|rekomended|recommended)\b/i.test(
     lower
   );
@@ -866,29 +1196,31 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|review|bandingin|bandingkan)\b/i.test(
       lower
     );
-  if (!mentionsOtherDomain && (wantsResearchVerb || wantsSearchWithQual)) {
+  const isPlainOpenGoogle = /^(?:tolong\s+)?(?:buka|bukain|open)\s+google$/i.test(lower);
+  const wantsScreenWebFollowup =
+    !cleanTopic &&
+    !isPlainOpenGoogle &&
+    /\b(buka\s+web|web\s+yang\s+ada|pilih\s+(?:yang|yg)|paling\s+(?:bagus|terbaik|best|murah)|yang\s+(?:terbaik|bagus|best|rekomen))\b/i.test(
+      lower
+    );
+
+  if (!mentionsOtherDomain && (wantsResearchVerb || wantsSearchWithQual || wantsScreenWebFollowup)) {
+    if (!cleanTopic) {
+      return {
+        skillId: 'web_research_screen_or_followup',
+        toolName: 'web_research',
+        args: { source: 'active_screen', query: raw },
+        nextPendingSlot: 'pick_web',
+        run: async (ctx) => executeScreenAwareRecommendation(raw, ctx),
+        formatReply: (res) => res.output,
+      };
+    }
     const researchQuery = cleanFiller(
       lower.replace(
         /\b(cari|cariin|carikan|nyari|search|googling|telusuri|telusur|jelajahi|eksplor|explore|riset|di google|di browser|internet|tolong|coba|dong|bos|bro|ultron|aku|ku|saya|mau|pengen|butuh|yang|yg)\b/gi,
         ' '
       )
     );
-    const hasTopic = cleanFiller(
-      researchQuery.replace(
-        /\b(rekomen|rekomendasi|rekomended|recommended|terbaik|bagus|best|murah|review|bandingin|bandingkan)\b/gi,
-        ' '
-      )
-    );
-    if (!researchQuery || !hasTopic) {
-      return {
-        skillId: 'ask_web_research',
-        toolName: 'ask_slot',
-        args: { slot: 'web_research' },
-        nextPendingSlot: 'web_research',
-        run: async () => ({ success: true, output: 'waiting_web_research' }),
-        formatReply: () => 'Mau aku telusurin & cariin rekomendasi apa nih Bos?',
-      };
-    }
     return {
       skillId: 'web_research',
       toolName: 'web_research',
@@ -939,12 +1271,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       nextPendingSlot: 'pick_web',
       run: async (ctx) => {
         ctx?.onStreamChunk?.(`🔍 Lagi nyari "${webQ}"...`);
+        lastWebQuery = webQ;
         const results = await searchWebSmart(webQ, 5);
         if (explicitGoogle) {
           await searchWeb(webQ, 'google');
         }
         if (results.length > 0) {
-          lastWebQuery = webQ;
           lastWebResults = results;
           return {
             success: true,

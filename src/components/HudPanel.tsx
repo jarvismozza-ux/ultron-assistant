@@ -4,6 +4,7 @@ import {
   Clipboard,
   Cpu,
   ExternalLink,
+  Eye,
   FileText,
   FolderOpen,
   Globe,
@@ -264,6 +265,14 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           <span>Call GPT</span>
         </button>
         <button
+          onClick={() => onSendMessage('Baca layar ini')}
+          disabled={isThinking}
+          className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/12 hover:bg-cyan-500/22 border border-cyan-400/25 text-[11px] text-cyan-200 transition-colors"
+        >
+          <Eye className="w-3 h-3" />
+          <span>Baca Layar</span>
+        </button>
+        <button
           onClick={() => onSendMessage('Putar lagu santai')}
           disabled={isThinking}
           className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[11px] text-slate-200 transition-colors"
@@ -469,7 +478,11 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                         >
                           <button
                             type="button"
-                            onClick={() => window.ultron?.openUrl(link.url)}
+                            onClick={() =>
+                              link.url.startsWith('screen-click://')
+                                ? onSendMessage(`buka nomor ${idx + 1}`)
+                                : window.ultron?.openUrl(link.url)
+                            }
                             title={`Buka di browser: ${link.url}`}
                             className="flex-1 min-w-0 flex items-start gap-2 px-2.5 py-2 text-left hover:bg-sky-500/10 transition-colors cursor-pointer"
                           >
@@ -519,7 +532,11 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => window.ultron?.openUrl(link.url)}
+                            onClick={() =>
+                              link.url.startsWith('screen-click://')
+                                ? onSendMessage(`buka nomor ${idx + 1}`)
+                                : window.ultron?.openUrl(link.url)
+                            }
                             title="Buka di browser"
                             className="p-2 pr-2.5 text-slate-400 hover:text-sky-300 hover:bg-white/5 transition-colors cursor-pointer shrink-0"
                           >
