@@ -786,7 +786,14 @@ Add-Type -AssemblyName System.Windows.Forms
 
 $prevHwnd = [WinHelper]::GetForegroundWindow()
 $hwnd = $proc.MainWindowHandle
-[WinHelper]::ShowWindow($hwnd, 3) | Out-Null
+$screenW = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
+$screenH = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height
+$winW = 520
+$winH = 420
+$posX = [Math]::Max(20, $screenW - $winW - 20)
+$posY = [Math]::Max(20, $screenH - $winH - 20)
+[WinHelper]::ShowWindow($hwnd, 9) | Out-Null
+[WinHelper]::SetWindowPos($hwnd, [IntPtr]::Zero, $posX, $posY, $winW, $winH, 0x0040) | Out-Null
 [WinHelper]::SetForegroundWindow($hwnd) | Out-Null
 Start-Sleep -Milliseconds 380
 
