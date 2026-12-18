@@ -640,35 +640,94 @@ if (-not $proc) {
   exit 0
 }
 
-$hwnd = $proc.MainWindowHandle
-[WinHelper]::ShowWindow($hwnd, 9) | Out-Null
-[WinHelper]::SetForegroundWindow($hwnd) | Out-Null
-Start-Sleep -Milliseconds 500
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 
-# 3. Find and click the Voice / Phone button inside the ChatGPT Desktop window
-try {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+$hwnd = $proc.MainWindowHandle
+[WinHelper]::ShowWindow($hwnd, 3) | Out-Null
+[WinHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 450
+
+function Invoke-UiaButton($rootEl, $patternRegex, $excludeRegex) {
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
   )
-  $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  $buttons = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
   foreach ($b in $buttons) {
-    $name = ($b.Current.Name + " " + $b.Current.AutomationId).ToLower()
-    if ($name -match 'voice|suara|talk|bicara|call|telepon|audio|use voice|headphone|realtime') {
+    $name = ($b.Current.Name + " " + $b.Current.AutomationId).Trim()
+    $low = $name.ToLower()
+    if ($excludeRegex -and ($low -match $excludeRegex)) { continue }
+    if ($low -match $patternRegex) {
       $invoke = $null
       if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
         $invoke.Invoke()
-        Write-Output "CLICKED_UIA:$($b.Current.Name)"
-        exit 0
+        return $name
       }
       $pt = $null
       if ($b.TryGetClickablePoint([ref]$pt)) {
         [WinHelper]::ClickAt([int]$pt.X, [int]$pt.Y)
-        Write-Output "CLICKED_POINT:$($b.Current.Name)"
-        exit 0
+        return $name
       }
     }
+  }
+  return $null
+}
+
+try {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+
+  # 3a. Ensure we are on 'Chat' (not Codex/Work)
+  Invoke-UiaButton $root '^chat$' $null | Out-Null
+  Start-Sleep -Milliseconds 150
+
+  # 3b. Click 'New chat' (or send Ctrl+Shift+O fallback)
+  $newChatClicked = Invoke-UiaButton $root '^new chat$|^obrolan baru$' $null
+  if (-not $newChatClicked) {
+    [System.Windows.Forms.SendKeys]::SendWait("^+o")
+  }
+  Start-Sleep -Milliseconds 500
+
+  # 3c. Try UIA for the blue Voice button (excluding mic/dictate)
+  $voiceClicked = Invoke-UiaButton $root 'voice|use voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
+  if ($voiceClicked) {
+    Write-Output "CLICKED_UIA:$voiceClicked"
+    exit 0
+  }
+} catch {}
+
+# 3d. Pixel scan inside ChatGPT window for the bright blue Voice button next to the mic
+try {
+  $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap($screenBounds.Width, $screenBounds.Height)
+  $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+  $gfx.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+  $gfx.Dispose()
+
+  $xStart = [int]($screenBounds.Width * 0.45)
+  $xEnd   = [int]($screenBounds.Width * 0.90)
+  $yStart = [int]($screenBounds.Height * 0.30)
+  $yEnd   = [int]($screenBounds.Height * 0.72)
+
+  $sumX = 0; $sumY = 0; $count = 0
+  for ($y = $yStart; $y -lt $yEnd; $y += 2) {
+    for ($x = $xStart; $x -lt $xEnd; $x += 2) {
+      $c = $bmp.GetPixel($x, $y)
+      if ($c.B -gt 185 -and $c.R -lt 95 -and ($c.B - $c.R) -gt 95) {
+        $sumX += $x
+        $sumY += $y
+        $count++
+      }
+    }
+  }
+  $bmp.Dispose()
+
+  if ($count -ge 15) {
+    $cx = [int]($sumX / $count)
+    $cy = [int]($sumY / $count)
+    [WinHelper]::ClickAt($cx, $cy)
+    Write-Output "CLICKED_BLUE_BTN:$cx,$cy"
+    exit 0
   }
 } catch {}
 
