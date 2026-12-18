@@ -30,9 +30,9 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(239, 68, 68, 0.35);
+  background: rgba(56, 189, 248, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(239, 68, 68, 0.6);
+  background: rgba(56, 189, 248, 0.55);
 }
