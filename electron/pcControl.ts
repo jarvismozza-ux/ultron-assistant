@@ -572,22 +572,11 @@ export async function callChatGptVoice(): Promise<ToolResult> {
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition @"
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
-
-[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b")]
-public interface IVirtualDesktopManager {
-  bool IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow);
-  Guid GetWindowDesktopId(IntPtr topLevelWindow);
-  void MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
-}
-[ComImport, Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")]
-public class VirtualDesktopManager {}
-
 public class WinHelper {
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -607,51 +596,7 @@ public class WinHelper {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
-
-  public static void SendCtrlWinKey(byte vk) {
-    keybd_event(0xA2, 0, 0, UIntPtr.Zero); // LControl down
-    keybd_event(0x5B, 0, 0, UIntPtr.Zero); // LWin down
-    keybd_event(vk, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
-    keybd_event(vk, 0, 2, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-    keybd_event(0xA2, 0, 2, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(260);
-  }
-  public static void SwitchDesktopRight() { SendCtrlWinKey(0x27); }
-  public static void SwitchDesktopLeft() { SendCtrlWinKey(0x25); }
-  public static void CreateDesktop() { SendCtrlWinKey(0x44); }
-
-  public static bool IsOnCurrentDesktop(IntPtr hwnd) {
-    try {
-      IVirtualDesktopManager vdm = (IVirtualDesktopManager)new VirtualDesktopManager();
-      return vdm.IsWindowOnCurrentVirtualDesktop(hwnd);
-    } catch { return true; }
-  }
-
-  public static bool MoveToCurrentDesktop(IntPtr hwnd) {
-    try {
-      IVirtualDesktopManager vdm = (IVirtualDesktopManager)new VirtualDesktopManager();
-      using (Form f = new Form()) {
-        f.FormBorderStyle = FormBorderStyle.None;
-        f.ShowInTaskbar = false;
-        f.StartPosition = FormStartPosition.Manual;
-        f.Location = new Point(-32000, -32000);
-        f.Size = new Size(1, 1);
-        f.Show();
-        Guid deskId = vdm.GetWindowDesktopId(f.Handle);
-        f.Close();
-        if (deskId != Guid.Empty) {
-          vdm.MoveWindowToDesktop(hwnd, ref deskId);
-          return true;
-        }
-      }
-    } catch {}
-    return false;
-  }
-
   public static void ClickAt(int x, int y) {
     POINT oldPt;
     bool hasOld = GetCursorPos(out oldPt);
@@ -841,32 +786,13 @@ Add-Type -AssemblyName System.Windows.Forms
 
 $prevHwnd = [WinHelper]::GetForegroundWindow()
 $hwnd = $proc.MainWindowHandle
-$switchedToDesktop2 = $false
-
-if (-not [WinHelper]::IsOnCurrentDesktop($hwnd)) {
-  [WinHelper]::SwitchDesktopRight()
-  $switchedToDesktop2 = $true
-} else {
-  [WinHelper]::SwitchDesktopRight()
-  if ([WinHelper]::IsOnCurrentDesktop($hwnd)) {
-    [WinHelper]::CreateDesktop()
-  }
-  [WinHelper]::MoveToCurrentDesktop($hwnd) | Out-Null
-  $switchedToDesktop2 = $true
-  Start-Sleep -Milliseconds 150
-}
-
 [WinHelper]::ShowWindow($hwnd, 3) | Out-Null
 [WinHelper]::SetForegroundWindow($hwnd) | Out-Null
 Start-Sleep -Milliseconds 380
 
 function Finish-VoiceClick($msg) {
   Start-Sleep -Milliseconds 150
-  if ($switchedToDesktop2) {
-    [WinHelper]::SwitchDesktopLeft()
-  } else {
-    [WinHelper]::ShowWindow($hwnd, 6) | Out-Null
-  }
+  [WinHelper]::ShowWindow($hwnd, 6) | Out-Null
   if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
     [WinHelper]::SetForegroundWindow($prevHwnd) | Out-Null
   }
@@ -1025,9 +951,6 @@ try {
   }
 } catch {}
 
-if ($switchedToDesktop2) {
-  [WinHelper]::SwitchDesktopLeft()
-}
 Write-Output "FOCUSED_APP"
 `;
     const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
@@ -1082,34 +1005,10 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-
-[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b")]
-public interface IVirtualDesktopMgrEnd {
-  bool IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow);
-  Guid GetWindowDesktopId(IntPtr topLevelWindow);
-  void MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
-}
-[ComImport, Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")]
-public class VirtualDesktopMgrEnd {}
-
 public class WinEndHelper {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-  public static void SendCtrlWinKey(byte vk) {
-    keybd_event(0xA2, 0, 0, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-    keybd_event(vk, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
-    keybd_event(vk, 0, 2, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-    keybd_event(0xA2, 0, 2, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(260);
-  }
-  public static bool IsOnCurrentDesktop(IntPtr hwnd) {
-    try { return ((IVirtualDesktopMgrEnd)new VirtualDesktopMgrEnd()).IsWindowOnCurrentVirtualDesktop(hwnd); } catch { return true; }
-  }
 }
 "@
 $prevHwnd = [WinEndHelper]::GetForegroundWindow()
@@ -1123,12 +1022,6 @@ if (-not $proc) {
 }
 
 $hwnd = $proc.MainWindowHandle
-$switched = $false
-if (-not [WinEndHelper]::IsOnCurrentDesktop($hwnd)) {
-  [WinEndHelper]::SendCtrlWinKey(0x27)
-  $switched = $true
-}
-
 [WinEndHelper]::ShowWindow($hwnd, 9) | Out-Null
 [WinEndHelper]::SetForegroundWindow($hwnd) | Out-Null
 Start-Sleep -Milliseconds 250
@@ -1162,11 +1055,7 @@ if (-not $ended) {
 }
 
 Start-Sleep -Milliseconds 150
-if ($switched) {
-  [WinEndHelper]::SendCtrlWinKey(0x25)
-} else {
-  [WinEndHelper]::ShowWindow($hwnd, 6) | Out-Null
-}
+[WinEndHelper]::ShowWindow($hwnd, 6) | Out-Null
 if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
   [WinEndHelper]::SetForegroundWindow($prevHwnd) | Out-Null
 }
@@ -1189,33 +1078,9 @@ export async function showChatGptWindow(): Promise<ToolResult> {
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
-
-[ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b")]
-public interface IVirtualDesktopMgrShow {
-  bool IsWindowOnCurrentVirtualDesktop(IntPtr topLevelWindow);
-  Guid GetWindowDesktopId(IntPtr topLevelWindow);
-  void MoveWindowToDesktop(IntPtr topLevelWindow, ref Guid desktopId);
-}
-[ComImport, Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")]
-public class VirtualDesktopMgrShow {}
-
 public class WinShowHelper {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-  public static void SwitchRight() {
-    keybd_event(0xA2, 0, 0, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-    keybd_event(0x27, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
-    keybd_event(0x27, 0, 2, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-    keybd_event(0xA2, 0, 2, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(260);
-  }
-  public static bool IsOnCurrentDesktop(IntPtr hwnd) {
-    try { return ((IVirtualDesktopMgrShow)new VirtualDesktopMgrShow()).IsWindowOnCurrentVirtualDesktop(hwnd); } catch { return true; }
-  }
 }
 "@
 $proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -1225,9 +1090,6 @@ $proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
 if (-not $proc) {
   Write-Output "NOT_FOUND"
   exit 0
-}
-if (-not [WinShowHelper]::IsOnCurrentDesktop($proc.MainWindowHandle)) {
-  [WinShowHelper]::SwitchRight()
 }
 [WinShowHelper]::ShowWindow($proc.MainWindowHandle, 3) | Out-Null
 [WinShowHelper]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
@@ -1255,17 +1117,6 @@ using System;
 using System.Runtime.InteropServices;
 public class WinHideHelper {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-  public static void SwitchLeft() {
-    keybd_event(0xA2, 0, 0, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 0, UIntPtr.Zero);
-    keybd_event(0x25, 0, 0, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(40);
-    keybd_event(0x25, 0, 2, UIntPtr.Zero);
-    keybd_event(0x5B, 0, 2, UIntPtr.Zero);
-    keybd_event(0xA2, 0, 2, UIntPtr.Zero);
-    System.Threading.Thread.Sleep(260);
-  }
 }
 "@
 $proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -1276,14 +1127,14 @@ if (-not $proc) {
   Write-Output "NOT_FOUND"
   exit 0
 }
-[WinHideHelper]::SwitchLeft()
+[WinHideHelper]::ShowWindow($proc.MainWindowHandle, 6) | Out-Null
 Write-Output "HIDDEN"
 `;
     const out = await runPowerShellRaw(psScript, 6000);
     if (out === 'NOT_FOUND') {
       return { success: false, output: 'Jendela ChatGPT tidak ditemukan Bos.' };
     }
-    return { success: true, output: 'Kembali ke Desktop 1 Bos (ChatGPT tetap aman di Desktop 2).' };
+    return { success: true, output: 'Jendela ChatGPT disembunyikan ke latar belakang Bos.' };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal menyembunyikan ChatGPT: ${msg}` };
