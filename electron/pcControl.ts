@@ -558,6 +558,10 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class WinHelper {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
@@ -571,6 +575,7 @@ public class WinHelper {
   }
 }
 "@
+[WinHelper]::SetProcessDPIAware() | Out-Null
 
 function Find-ChatGptProc {
   Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -689,33 +694,67 @@ try {
   Start-Sleep -Milliseconds 500
 
   # 3c. Try UIA for the blue Voice button (excluding mic/dictate)
-  $voiceClicked = Invoke-UiaButton $root 'voice|use voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
+  $voiceClicked = Invoke-UiaButton $root 'voice|use voice|start voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
   if ($voiceClicked) {
     Write-Output "CLICKED_UIA:$voiceClicked"
     exit 0
   }
+
+  # 3c-2. Semantic neighbor check: find Dictate/Mic button via UIA and click the blue Voice button right next to it
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $allButtons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  foreach ($b in $allButtons) {
+    $bName = ($b.Current.Name + " " + $b.Current.AutomationId).Trim().ToLower()
+    if ($bName -match 'dictate|microphone|\bmic\b') {
+      $micRect = $b.Current.BoundingRectangle
+      if (-not $micRect.IsEmpty -and $micRect.Width -gt 0 -and $micRect.Height -gt 0) {
+        $targetX = [int]($micRect.Right + 22)
+        $targetY = [int]($micRect.Top + ($micRect.Height / 2))
+        [WinHelper]::ClickAt($targetX, $targetY)
+        Write-Output "CLICKED_MIC_NEIGHBOR:$targetX,$targetY"
+        exit 0
+      }
+    }
+  }
 } catch {}
 
-# 3d. Pixel scan inside ChatGPT window for the bright blue Voice button next to the mic
+# 3d. DPI-aware visual scan inside ChatGPT window rect for the bright blue Voice button
 try {
   $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $bmp = New-Object System.Drawing.Bitmap($screenBounds.Width, $screenBounds.Height)
+  $rect = New-Object WinHelper+RECT
+  $hasRect = [WinHelper]::GetWindowRect($hwnd, [ref]$rect)
+
+  if ($hasRect -and ($rect.Right - $rect.Left) -gt 200 -and ($rect.Bottom - $rect.Top) -gt 200) {
+    $winLeft = [Math]::Max(0, $rect.Left)
+    $winTop = [Math]::Max(0, $rect.Top)
+    $winRight = [Math]::Min($screenBounds.Width, $rect.Right)
+    $winBottom = [Math]::Min($screenBounds.Height, $rect.Bottom)
+  } else {
+    $winLeft = 0; $winTop = 0; $winRight = $screenBounds.Width; $winBottom = $screenBounds.Height
+  }
+
+  $winW = $winRight - $winLeft
+  $winH = $winBottom - $winTop
+  $bmp = New-Object System.Drawing.Bitmap($winW, $winH)
   $gfx = [System.Drawing.Graphics]::FromImage($bmp)
-  $gfx.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+  $gfx.CopyFromScreen($winLeft, $winTop, 0, 0, $bmp.Size)
   $gfx.Dispose()
 
-  $xStart = [int]($screenBounds.Width * 0.45)
-  $xEnd   = [int]($screenBounds.Width * 0.90)
-  $yStart = [int]($screenBounds.Height * 0.30)
-  $yEnd   = [int]($screenBounds.Height * 0.72)
+  $xStart = [int]($winW * 0.35)
+  $xEnd   = [int]($winW * 0.92)
+  $yStart = [int]($winH * 0.25)
+  $yEnd   = [int]($winH * 0.80)
 
   $sumX = 0; $sumY = 0; $count = 0
   for ($y = $yStart; $y -lt $yEnd; $y += 2) {
     for ($x = $xStart; $x -lt $xEnd; $x += 2) {
       $c = $bmp.GetPixel($x, $y)
-      if ($c.B -gt 185 -and $c.R -lt 95 -and ($c.B - $c.R) -gt 95) {
-        $sumX += $x
-        $sumY += $y
+      if ($c.B -gt 170 -and $c.R -lt 110 -and ($c.B - $c.R) -gt 80) {
+        $sumX += ($winLeft + $x)
+        $sumY += ($winTop + $y)
         $count++
       }
     }
