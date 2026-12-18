@@ -1038,6 +1038,7 @@ export async function runSkillBotOnly(
     args: matched.args,
     output: res.output,
     success: res.success,
+    ...(res.files ? { files: res.files } : {}),
   };
   if (!isPureChat) {
     onToolEvent?.(event);

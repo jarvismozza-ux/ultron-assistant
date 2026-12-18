@@ -5,6 +5,7 @@ export interface ToolEvent {
   args: Record<string, unknown>;
   output: string;
   success: boolean;
+  files?: string[];
 }
 
 export interface BotCommandPayload {
@@ -33,6 +34,9 @@ contextBridge.exposeInMainWorld('ultron', {
 
   runCommand: (payload: BotCommandPayload): Promise<UltronBotResponse> =>
     ipcRenderer.invoke('bot:command', payload),
+
+  openFile: (filePath: string, revealInExplorer = false): Promise<{ success: boolean; output: string }> =>
+    ipcRenderer.invoke('pc:open-file', filePath, revealInExplorer),
 
   speakNeural: (text: string, lang: 'id-ID' | 'en-US'): Promise<string | null> =>
     ipcRenderer.invoke('tts:speak', text, lang),

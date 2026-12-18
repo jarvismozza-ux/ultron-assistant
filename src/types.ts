@@ -3,6 +3,7 @@ export interface ToolEvent {
   args: Record<string, unknown>;
   output: string;
   success: boolean;
+  files?: string[];
 }
 
 export interface ChatMessage {
@@ -39,6 +40,7 @@ export interface UltronBridge {
     reply: string;
     toolsExecuted: ToolEvent[];
   }>;
+  openFile: (filePath: string, revealInExplorer?: boolean) => Promise<{ success: boolean; output: string }>;
   speakNeural: (text: string, lang: 'id-ID' | 'en-US') => Promise<string | null>;
   onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;

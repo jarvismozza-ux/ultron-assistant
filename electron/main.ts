@@ -11,6 +11,7 @@ import {
   nativeImage,
 } from 'electron';
 import { BotCommandRequest, runSkillBotOnly } from './skills';
+import { openLocalPath } from './pcControl';
 import { checkLocalOllama, listLocalOllamaTextModels } from './localChat';
 import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
 
@@ -199,4 +200,8 @@ ipcMain.handle('bot:command', async (event, payload: BotCommandRequest | string)
 
 ipcMain.handle('tts:speak', async (_event, text: string, lang: 'id-ID' | 'en-US') => {
   return synthesizeNeuralSpeech(text, lang);
+});
+
+ipcMain.handle('pc:open-file', async (_event, filePath: string, revealInExplorer = false) => {
+  return openLocalPath(filePath, revealInExplorer);
 });

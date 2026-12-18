@@ -3,6 +3,8 @@ import {
   Activity,
   Clipboard,
   Cpu,
+  FileText,
+  FolderOpen,
   HelpCircle,
   Mic,
   MicOff,
@@ -341,6 +343,55 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               )}
 
               <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+
+              {msg.role === 'assistant' &&
+                (() => {
+                  const foundFiles = msg.tools?.flatMap((t) => t.files || []) || [];
+                  if (foundFiles.length === 0) return null;
+                  return (
+                    <div className="mt-2.5 space-y-1.5 border-t border-white/10 pt-2">
+                      {foundFiles.map((filePath, idx) => {
+                        const parts = filePath.split(/[/\\]/);
+                        const fileName = parts[parts.length - 1] || filePath;
+                        const folderPath = parts.slice(0, -1).join('\\');
+                        return (
+                          <div
+                            key={`${filePath}-${idx}`}
+                            className="flex items-center gap-1.5 rounded-xl bg-slate-950/80 border border-sky-400/25 hover:border-sky-400/60 transition-colors overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => window.ultron?.openFile(filePath, false)}
+                              title={`Klik untuk membuka ${fileName}`}
+                              className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-sky-500/10 transition-colors cursor-pointer"
+                            >
+                              <span className="w-5 h-5 rounded-md bg-sky-500/20 text-sky-300 text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <FileText className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] font-medium text-slate-100 truncate">
+                                  {fileName}
+                                </div>
+                                <div className="text-[9px] text-slate-400 truncate">
+                                  {folderPath}
+                                </div>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => window.ultron?.openFile(filePath, true)}
+                              title="Buka lokasi folder di File Explorer"
+                              className="p-2 text-slate-400 hover:text-amber-300 hover:bg-white/5 transition-colors cursor-pointer shrink-0"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
             </div>
             <span className="text-[9px] text-slate-500 mt-1 px-1">{msg.timestamp}</span>
           </div>
