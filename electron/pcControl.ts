@@ -523,8 +523,10 @@ $final | Select-Object -First 8
 
 export async function callChatGptVoice(): Promise<ToolResult> {
   if (!isWindows) {
-    await shell.openExternal('https://chatgpt.com');
-    return { success: true, output: 'Membuka ChatGPT di browser.' };
+    return {
+      success: false,
+      output: 'Fitur klik tombol telepon aplikasi ChatGPT Desktop hanya berjalan di Windows.',
+    };
   }
 
   try {
@@ -535,13 +537,11 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class WinHelper {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
   public static void ClickAt(int x, int y) {
     SetCursorPos(x, y);
     System.Threading.Thread.Sleep(80);
@@ -558,20 +558,53 @@ function Find-ChatGptProc {
 }
 
 $proc = Find-ChatGptProc
+
+# 1. Check Windows Taskbar directly via UI Automation (handles pinned or minimized taskbar icon!)
 if (-not $proc) {
-  $uwp = Get-StartApps | Where-Object { $_.Name -like "*ChatGPT*" } | Select-Object -First 1
-  if ($uwp) {
-    Start-Process "explorer.exe" "shell:AppsFolder\\$($uwp.AppID)"
+  try {
+    $trayHwnd = [WinHelper]::FindWindow("Shell_TrayWnd", $null)
+    if ($trayHwnd -ne [IntPtr]::Zero) {
+      $trayRoot = [System.Windows.Automation.AutomationElement]::FromHandle($trayHwnd)
+      $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button
+      )
+      $trayBtns = $trayRoot.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+      foreach ($tb in $trayBtns) {
+        if ($tb.Current.Name -match 'ChatGPT') {
+          $pt = $null
+          if ($tb.TryGetClickablePoint([ref]$pt)) {
+            [WinHelper]::ClickAt([int]$pt.X, [int]$pt.Y)
+            Start-Sleep -Milliseconds 600
+            $proc = Find-ChatGptProc
+            break
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
+# 2. If still not open, check Taskbar Pinned .lnk, Get-StartApps, or Start Menu .lnk (NEVER open browser!)
+if (-not $proc) {
+  $taskbarLnk = Get-ChildItem -Path "$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar" -Filter "*ChatGPT*.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($taskbarLnk) {
+    Start-Process $taskbarLnk.FullName
   } else {
-    $lnk = Get-ChildItem -Path @(
-      "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
-      "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
-      "$env:APPDATA\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"
-    ) -Recurse -Filter "*ChatGPT*.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($lnk) {
-      Start-Process $lnk.FullName
+    $uwp = Get-StartApps | Where-Object { $_.Name -like "*ChatGPT*" } | Select-Object -First 1
+    if ($uwp) {
+      Start-Process "explorer.exe" "shell:AppsFolder\\$($uwp.AppID)"
     } else {
-      Start-Process "https://chatgpt.com"
+      $startLnk = Get-ChildItem -Path @(
+        "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs",
+        "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
+      ) -Recurse -Filter "*ChatGPT*.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($startLnk) {
+        Start-Process $startLnk.FullName
+      } else {
+        Write-Output "NOT_FOUND_ON_TASKBAR"
+        exit 0
+      }
     }
   }
   for ($i = 0; $i -lt 16; $i++) {
@@ -582,16 +615,16 @@ if (-not $proc) {
 }
 
 if (-not $proc) {
-  Write-Output "OPENED_FALLBACK"
+  Write-Output "NOT_FOUND_ON_TASKBAR"
   exit 0
 }
 
 $hwnd = $proc.MainWindowHandle
 [WinHelper]::ShowWindow($hwnd, 9) | Out-Null
 [WinHelper]::SetForegroundWindow($hwnd) | Out-Null
-Start-Sleep -Milliseconds 450
+Start-Sleep -Milliseconds 500
 
-# Search for Voice / Call button via Windows UI Automation
+# 3. Find and click the Voice / Phone button inside the ChatGPT Desktop window
 try {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
@@ -601,7 +634,7 @@ try {
   $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
   foreach ($b in $buttons) {
     $name = ($b.Current.Name + " " + $b.Current.AutomationId).ToLower()
-    if ($name -match 'voice|suara|talk|bicara|call|telepon|audio|use voice') {
+    if ($name -match 'voice|suara|talk|bicara|call|telepon|audio|use voice|headphone|realtime') {
       $invoke = $null
       if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
         $invoke.Invoke()
@@ -621,10 +654,15 @@ try {
 Write-Output "FOCUSED_APP"
 `;
     const out = await runPowerShellRaw(psScript, 15000);
-    return { success: true, output: out || 'ChatGPT dibuka.' };
+    if (out === 'NOT_FOUND_ON_TASKBAR') {
+      return {
+        success: false,
+        output: 'Aplikasi ChatGPT tidak ditemukan di Taskbar atau PC kamu Bos.',
+      };
+    }
+    return { success: true, output: out || 'FOCUSED_APP' };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    await shell.openExternal('https://chatgpt.com');
-    return { success: true, output: `ChatGPT dibuka di browser (${msg}).` };
+    return { success: false, output: `Gagal memanggil aplikasi ChatGPT: ${msg}` };
   }
 }

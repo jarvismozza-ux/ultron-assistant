@@ -231,14 +231,17 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       args: {},
       run: async () => callChatGptVoice(),
       formatReply: (res) => {
+        if (!res.success) {
+          return res.output;
+        }
         if (res.output.startsWith('CLICKED_')) {
           return pick([
-            'Siap Bos! ChatGPT udah kebuka dan tombol teleponnya langsung aku pencet. Silakan ngobrol!',
+            'Siap Bos! ChatGPT udah kebuka dari taskbar dan tombol teleponnya langsung aku pencet. Silakan ngobrol!',
             'Beres Bos! Mode suara ChatGPT udah aktif, langsung aja ngobrol.',
           ]);
         }
         return pick([
-          'ChatGPT udah aku bukain di depan layar Bos! Kalau tombol teleponnya belum kepencet otomatis, tinggal klik sekali di ikon voice-nya ya.',
+          'ChatGPT dari taskbar udah aku tampilin di depan layar Bos! Kalau tombol teleponnya belum kepencet otomatis, tinggal klik sekali di ikon voice-nya ya.',
           'Siap Bos, aplikasi ChatGPT udah tampil di layar!',
         ]);
       },
