@@ -551,11 +551,31 @@ export async function callChatGptVoice(): Promise<ToolResult> {
   }
 
   try {
+    let templatePath = '';
+    const tplCandidates = [
+      path.join(process.cwd(), 'assets', 'chatgpt_voice_btn.png'),
+      path.join(__dirname, '..', 'assets', 'chatgpt_voice_btn.png'),
+      path.join(process.resourcesPath || '', 'assets', 'chatgpt_voice_btn.png'),
+    ];
+    for (const c of tplCandidates) {
+      try {
+        await fs.access(c);
+        templatePath = c;
+        break;
+      } catch {
+        // try next
+      }
+    }
+    const safeTplPath = templatePath.replace(/'/g, "''");
+
     const psScript = `
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Add-Type -TypeDefinition @"
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 public class WinHelper {
   [StructLayout(LayoutKind.Sequential)]
@@ -573,9 +593,80 @@ public class WinHelper {
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
   }
+  public static int[] FindTemplate(Bitmap screen, Bitmap tpl, int xStart, int yStart, int xEnd, int yEnd) {
+    int sw = screen.Width, sh = screen.Height;
+    BitmapData sData = screen.LockBits(new Rectangle(0, 0, sw, sh), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+    byte[] sBuf = new byte[Math.Abs(sData.Stride) * sh];
+    Marshal.Copy(sData.Scan0, sBuf, 0, sBuf.Length);
+    int sStride = Math.Abs(sData.Stride);
+    screen.UnlockBits(sData);
+
+    int[] sizes = new int[] { 20, 24, 28, 32, 36, 40, 17 };
+    double bestScore = 999999.0;
+    int bestX = -1, bestY = -1;
+
+    foreach (int sz in sizes) {
+      int tw = sz;
+      int th = Math.Max(10, (int)Math.Round(sz * ((double)tpl.Height / tpl.Width)));
+      if (tw >= (xEnd - xStart) || th >= (yEnd - yStart)) continue;
+
+      using (Bitmap scaled = new Bitmap(tw, th)) {
+        using (Graphics g = Graphics.FromImage(scaled)) {
+          g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+          g.DrawImage(tpl, 0, 0, tw, th);
+        }
+        BitmapData tData = scaled.LockBits(new Rectangle(0, 0, tw, th), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        byte[] tBuf = new byte[Math.Abs(tData.Stride) * th];
+        Marshal.Copy(tData.Scan0, tBuf, 0, tBuf.Length);
+        int tStride = Math.Abs(tData.Stride);
+        scaled.UnlockBits(tData);
+
+        int maxY = yEnd - th;
+        int maxX = xEnd - tw;
+        int step = 2;
+
+        for (int y = yStart; y <= maxY; y += 2) {
+          for (int x = xStart; x <= maxX; x += 2) {
+            // Quick center pre-filter: must have blue/white pixels inside the button
+            int cx = x + tw / 2;
+            int cy = y + th / 2;
+            int cIdx = cy * sStride + cx * 3;
+            byte cb = sBuf[cIdx], cr = sBuf[cIdx + 2];
+            if (cb < 130 && cr < 130) continue;
+
+            long diffSum = 0;
+            int samples = 0;
+            for (int ty = 2; ty < th - 2; ty += step) {
+              int sRow = (y + ty) * sStride;
+              int tRow = ty * tStride;
+              for (int tx = 2; tx < tw - 2; tx += step) {
+                int sI = sRow + (x + tx) * 3;
+                int tI = tRow + tx * 3;
+                diffSum += Math.Abs(sBuf[sI] - tBuf[tI]) + Math.Abs(sBuf[sI + 1] - tBuf[tI + 1]) + Math.Abs(sBuf[sI + 2] - tBuf[tI + 2]);
+                samples += 3;
+              }
+            }
+            if (samples > 0) {
+              double mae = (double)diffSum / samples;
+              if (mae < bestScore) {
+                bestScore = mae;
+                bestX = x + tw / 2;
+                bestY = y + th / 2;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (bestX >= 0 && bestScore < 52.0) {
+      return new int[] { bestX, bestY, (int)Math.Round(bestScore) };
+    }
+    return null;
+  }
 }
 "@
 [WinHelper]::SetProcessDPIAware() | Out-Null
+$tplPath = '${safeTplPath}'
 
 function Find-ChatGptProc {
   Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -692,8 +783,52 @@ try {
     [System.Windows.Forms.SendKeys]::SendWait("^+o")
   }
   Start-Sleep -Milliseconds 500
+} catch {}
 
-  # 3c. Try UIA for the blue Voice button (excluding mic/dictate)
+# 3c. Image Template Matching (AP2T-style locateOnScreen) using assets/chatgpt_voice_btn.png
+if ($tplPath -and (Test-Path $tplPath)) {
+  try {
+    $screenBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $rect = New-Object WinHelper+RECT
+    $hasRect = [WinHelper]::GetWindowRect($hwnd, [ref]$rect)
+    if ($hasRect -and ($rect.Right - $rect.Left) -gt 200 -and ($rect.Bottom - $rect.Top) -gt 200) {
+      $winLeft = [Math]::Max(0, $rect.Left)
+      $winTop = [Math]::Max(0, $rect.Top)
+      $winRight = [Math]::Min($screenBounds.Width, $rect.Right)
+      $winBottom = [Math]::Min($screenBounds.Height, $rect.Bottom)
+    } else {
+      $winLeft = 0; $winTop = 0; $winRight = $screenBounds.Width; $winBottom = $screenBounds.Height
+    }
+
+    $winW = $winRight - $winLeft
+    $winH = $winBottom - $winTop
+    $bmp = New-Object System.Drawing.Bitmap($winW, $winH)
+    $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+    $gfx.CopyFromScreen($winLeft, $winTop, 0, 0, $bmp.Size)
+    $gfx.Dispose()
+
+    $tpl = [System.Drawing.Bitmap]::FromFile($tplPath)
+    $xStart = [int]($winW * 0.25)
+    $xEnd   = [int]($winW * 0.95)
+    $yStart = [int]($winH * 0.20)
+    $yEnd   = [int]($winH * 0.85)
+    $match = [WinHelper]::FindTemplate($bmp, $tpl, $xStart, $yStart, $xEnd, $yEnd)
+    $tpl.Dispose()
+    $bmp.Dispose()
+
+    if ($match -ne $null) {
+      $cx = $winLeft + $match[0]
+      $cy = $winTop + $match[1]
+      [WinHelper]::ClickAt($cx, $cy)
+      Write-Output "CLICKED_TEMPLATE:$cx,$cy"
+      exit 0
+    }
+  } catch {}
+}
+
+try {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  # 3d. Fallback: Try UIA for the blue Voice button (excluding mic/dictate)
   $voiceClicked = Invoke-UiaButton $root 'voice|use voice|start voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
   if ($voiceClicked) {
     Write-Output "CLICKED_UIA:$voiceClicked"
