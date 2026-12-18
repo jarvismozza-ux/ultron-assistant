@@ -1288,12 +1288,15 @@ try {
     [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime] | Out-Null
     [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
     [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
-    [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+    [Windows.Media.Ocr.OcrEngine, Windows.Media.Ocr, ContentType=WindowsRuntime] | Out-Null
     [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null
 
     $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
     if (-not $ocrEngine) {
-      $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new("en-US"))
+      $avail = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages
+      if ($avail -and $avail.Count -gt 0) {
+        $ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($avail[0])
+      }
     }
     if ($ocrEngine) {
       $storageFile = Await-WinRT ([Windows.Storage.StorageFile]::GetFileFromPathAsync($cropPng)) ([Windows.Storage.StorageFile])

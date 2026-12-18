@@ -953,13 +953,13 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     lower
   );
   const wantsReadScreen =
-    /\b(baca|lihat|liat|cek|cekin|intip|scan|analisa|analisis|jelasin|jelaskan|rangkum|terjemahin|translate)\s+(?:isi\s+)?(?:layar|screen|halaman|tab|chrome|browser|monitor|tampilan)\b/i.test(
+    /\b(baca|lihat|liat|cek|cekin|intip|scan|analisa|analisis|jelasin|jelaskan|rangkum|terjemahin|translate)\s+(?:isi\s+)?(?:layar|screen|halaman|tab|chrome|browser|monitor|tampilan|(?:yang|yg)\s+(?:ini|itu|muncul|tampil|ada))\b/i.test(
       lower
     ) ||
-    /\b(di\s*layar|pada\s*layar|layar\s*ku|layarku|layar\s*ini|halaman\s*ini|tab\s*ini|web\s*ini)\b/i.test(
+    /\b(di\s*layar|pada\s*layar|layar\s*ku|layarku|layar\s*ini|halaman\s*ini|tab\s*ini|web\s*ini|muncul\s+di\s*layar)\b/i.test(
       lower
     ) ||
-    /\b(lagi\s+buka\s+apa|apa\s+(?:yang|yg)\s+(?:ada\s+)?di\s+layar|ini\s+error\s+(?:apa|kenapa)|kenapa\s+error\s+ini)\b/i.test(
+    /\b(lagi\s+buka\s+apa|apa\s+(?:yang|yg)\s+(?:ada\s+|muncul\s+)?di\s+layar|ini\s+error\s+(?:apa|kenapa)|kenapa\s+error\s+ini)\b/i.test(
       lower
     );
   if (!isScreenControlCmd && wantsReadScreen) {
@@ -1215,12 +1215,9 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         formatReply: (res) => res.output,
       };
     }
-    const researchQuery = cleanFiller(
-      lower.replace(
-        /\b(cari|cariin|carikan|nyari|search|googling|telusuri|telusur|jelajahi|eksplor|explore|riset|di google|di browser|internet|tolong|coba|dong|bos|bro|ultron|aku|ku|saya|mau|pengen|butuh|yang|yg)\b/gi,
-        ' '
-      )
-    );
+    const researchQuery = /\b(terbaik|bagus|best|murah|review|rating)\b/i.test(cleanTopic)
+      ? cleanTopic
+      : `${cleanTopic} terbaik`;
     return {
       skillId: 'web_research',
       toolName: 'web_research',
