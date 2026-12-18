@@ -1359,12 +1359,12 @@ if ($uiaText.Length -gt 1800) { $uiaText = $uiaText.Substring(0, 1800) }
 if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
 
 $finalJson = @{
-  hwnd = [long]$targetHwnd
-  processName = $procName
-  windowTitle = $winTitle
-  url = $browserUrl
-  ocrText = $ocrText
-  uiaText = $uiaText
+  hwnd = $targetHwnd.ToInt64()
+  processName = [string]$procName
+  windowTitle = [string]$winTitle
+  url = [string]$browserUrl
+  ocrText = [string]$ocrText
+  uiaText = [string]$uiaText
   elements = @($elements)
 } | ConvertTo-Json -Depth 5 -Compress
 [System.IO.File]::WriteAllText($outJsonPath, $finalJson, [System.Text.Encoding]::UTF8)
