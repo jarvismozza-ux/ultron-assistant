@@ -2,11 +2,8 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import {
-  callChatGptVoice,
-  endChatGptVoice,
   getClipboardText,
   getSystemStats,
-  hideChatGptWindow,
   lockWorkstation,
   mediaControl,
   minimizeAllWindows,
@@ -17,10 +14,15 @@ import {
   saveScreenshotToPictures,
   searchLocalFiles,
   searchWeb,
-  showChatGptWindow,
   stopBackgroundMusic,
   ToolResult,
 } from './pcControl';
+import {
+  callEmbeddedChatGptVoice,
+  endEmbeddedChatGptVoice,
+  hideEmbeddedChatGpt,
+  showEmbeddedChatGpt,
+} from './chatgptEmbed';
 import { LocalChatMessage, streamLocalChat } from './localChat';
 import type { ToolEvent } from './preload';
 
@@ -231,7 +233,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       skillId: 'end_chatgpt_voice',
       toolName: 'end_chatgpt_voice',
       args: {},
-      run: async () => endChatGptVoice(),
+      run: async () => endEmbeddedChatGptVoice(),
       formatReply: (res) =>
         res.success
           ? pick([
@@ -251,7 +253,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       skillId: 'show_chatgpt',
       toolName: 'show_chatgpt',
       args: {},
-      run: async () => showChatGptWindow(),
+      run: async () => showEmbeddedChatGpt(),
       formatReply: (res) => res.output,
     };
   }
@@ -264,12 +266,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       skillId: 'hide_chatgpt',
       toolName: 'hide_chatgpt',
       args: {},
-      run: async () => hideChatGptWindow(),
+      run: async () => hideEmbeddedChatGpt(),
       formatReply: (res) => res.output,
     };
   }
 
-  // 2c. Call / Voice ChatGPT (any word order or casual phrasing!)
+  // 2c. Call / Voice ChatGPT (embedded in ULTRON, zero popup!)
   if (
     (/\b(chat\s*gpt|chatgpt|gpt)\b/i.test(lower) &&
       /\b(telepon|telpon|nelpon|telponin|call|ngobrol|voice|suara|panggil|panggilin|curhat|ngomong)\b/i.test(
@@ -281,20 +283,14 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       skillId: 'chatgpt_voice',
       toolName: 'call_chatgpt_voice',
       args: {},
-      run: async () => callChatGptVoice(),
+      run: async () => callEmbeddedChatGptVoice(),
       formatReply: (res) => {
         if (!res.success) {
           return res.output;
         }
-        if (res.output.startsWith('CLICKED_')) {
-          return pick([
-            'Beres Bos! ChatGPT udah nelpon di latar belakang, ULTRON masuk mode hening dulu ya. Bilang "matikan telpon" kalau udah selesai.',
-            'Siap Bos! Mode suara ChatGPT udah aktif di latar belakang. ULTRON off sementara sampai kamu bilang "matikan telpon".',
-          ]);
-        }
         return pick([
-          'ChatGPT dari taskbar udah aku tampilin di depan layar Bos! Kalau tombol teleponnya belum kepencet otomatis, tinggal klik sekali di ikon voice-nya ya.',
-          'Siap Bos, aplikasi ChatGPT udah tampil di layar!',
+          'Beres Bos! ChatGPT udah nelpon diam-diam di dalam ULTRON, ULTRON masuk mode hening dulu ya. Bilang "matikan telpon" kalau udah selesai.',
+          'Siap Bos! Mode suara ChatGPT udah aktif di latar belakang. ULTRON off sementara sampai kamu bilang "matikan telpon".',
         ]);
       },
     };
