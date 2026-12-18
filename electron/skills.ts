@@ -3,8 +3,10 @@ import os from 'os';
 import path from 'path';
 import {
   callChatGptVoice,
+  endChatGptVoice,
   getClipboardText,
   getSystemStats,
+  hideChatGptWindow,
   lockWorkstation,
   mediaControl,
   minimizeAllWindows,
@@ -15,6 +17,7 @@ import {
   saveScreenshotToPictures,
   searchLocalFiles,
   searchWeb,
+  showChatGptWindow,
   stopBackgroundMusic,
   ToolResult,
 } from './pcControl';
@@ -217,7 +220,56 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 2. Call / Voice ChatGPT (any word order or casual phrasing!)
+  // 2a. End Call ChatGPT (matikan telpon / tutup telpon / kembali ke ultron)
+  if (
+    /\b(matikan|tutup|stop|akhiri|selesai|putus|off)\s+(telpon|telepon|call|gpt|chatgpt|suara)\b/i.test(
+      lower
+    ) ||
+    /\b(kembali|switch|balik)\s+(ke\s+)?ultron\b/i.test(lower)
+  ) {
+    return {
+      skillId: 'end_chatgpt_voice',
+      toolName: 'end_chatgpt_voice',
+      args: {},
+      run: async () => endChatGptVoice(),
+      formatReply: (res) =>
+        res.success
+          ? pick([
+              'Oke Bos! Telepon ChatGPT udah dimatikan, ULTRON aktif kembali.',
+              'Siap Bos! Panggilan ChatGPT selesai, sekarang kita balik ke mode ULTRON.',
+            ])
+          : res.output,
+    };
+  }
+
+  // 2b. Show / Hide ChatGPT background window
+  if (
+    /^(show|tampilkan|munculkan|lihat)$/i.test(lower) ||
+    /\b(show|tampilkan|munculkan|buka\s+layar)\s+(chat\s*gpt|chatgpt|gpt)\b/i.test(lower)
+  ) {
+    return {
+      skillId: 'show_chatgpt',
+      toolName: 'show_chatgpt',
+      args: {},
+      run: async () => showChatGptWindow(),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  if (
+    /^(hide|sembunyikan|latar)$/i.test(lower) ||
+    /\b(hide|sembunyikan|taruh\s+latar)\s+(chat\s*gpt|chatgpt|gpt)\b/i.test(lower)
+  ) {
+    return {
+      skillId: 'hide_chatgpt',
+      toolName: 'hide_chatgpt',
+      args: {},
+      run: async () => hideChatGptWindow(),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 2c. Call / Voice ChatGPT (any word order or casual phrasing!)
   if (
     (/\b(chat\s*gpt|chatgpt|gpt)\b/i.test(lower) &&
       /\b(telepon|telpon|nelpon|telponin|call|ngobrol|voice|suara|panggil|panggilin|curhat|ngomong)\b/i.test(
@@ -236,8 +288,8 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         }
         if (res.output.startsWith('CLICKED_')) {
           return pick([
-            'Siap Bos! ChatGPT udah kebuka dari taskbar dan tombol teleponnya langsung aku pencet. Silakan ngobrol!',
-            'Beres Bos! Mode suara ChatGPT udah aktif, langsung aja ngobrol.',
+            'Beres Bos! ChatGPT udah nelpon di latar belakang, ULTRON masuk mode hening dulu ya. Bilang "matikan telpon" kalau udah selesai.',
+            'Siap Bos! Mode suara ChatGPT udah aktif di latar belakang. ULTRON off sementara sampai kamu bilang "matikan telpon".',
           ]);
         }
         return pick([

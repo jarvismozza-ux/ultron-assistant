@@ -580,18 +580,28 @@ using System.Runtime.InteropServices;
 public class WinHelper {
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X; public int Y; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
   public static void ClickAt(int x, int y) {
+    POINT oldPt;
+    bool hasOld = GetCursorPos(out oldPt);
     SetCursorPos(x, y);
-    System.Threading.Thread.Sleep(80);
+    System.Threading.Thread.Sleep(60);
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    if (hasOld) {
+      System.Threading.Thread.Sleep(30);
+      SetCursorPos(oldPt.X, oldPt.Y);
+    }
   }
   public static int[] FindTemplate(Bitmap screen, Bitmap tpl, int xStart, int yStart, int xEnd, int yEnd) {
     int sw = screen.Width, sh = screen.Height;
@@ -739,10 +749,21 @@ if (-not $proc) {
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
+$prevHwnd = [WinHelper]::GetForegroundWindow()
 $hwnd = $proc.MainWindowHandle
 [WinHelper]::ShowWindow($hwnd, 3) | Out-Null
 [WinHelper]::SetForegroundWindow($hwnd) | Out-Null
-Start-Sleep -Milliseconds 450
+Start-Sleep -Milliseconds 380
+
+function Finish-VoiceClick($msg) {
+  Start-Sleep -Milliseconds 160
+  [WinHelper]::ShowWindow($hwnd, 6) | Out-Null
+  if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
+    [WinHelper]::SetForegroundWindow($prevHwnd) | Out-Null
+  }
+  Write-Output $msg
+  exit 0
+}
 
 function Invoke-UiaButton($rootEl, $patternRegex, $excludeRegex) {
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
@@ -820,8 +841,7 @@ if ($tplPath -and (Test-Path $tplPath)) {
       $cx = $winLeft + $match[0]
       $cy = $winTop + $match[1]
       [WinHelper]::ClickAt($cx, $cy)
-      Write-Output "CLICKED_TEMPLATE:$cx,$cy"
-      exit 0
+      Finish-VoiceClick "CLICKED_TEMPLATE:$cx,$cy"
     }
   } catch {}
 }
@@ -831,8 +851,7 @@ try {
   # 3d. Fallback: Try UIA for the blue Voice button (excluding mic/dictate)
   $voiceClicked = Invoke-UiaButton $root 'voice|use voice|start voice|suara|bicara|audio|realtime|waveform' 'dictate|microphone|\bmic\b|mute'
   if ($voiceClicked) {
-    Write-Output "CLICKED_UIA:$voiceClicked"
-    exit 0
+    Finish-VoiceClick "CLICKED_UIA:$voiceClicked"
   }
 
   # 3c-2. Semantic neighbor check: find Dictate/Mic button via UIA and click the blue Voice button right next to it
@@ -849,8 +868,7 @@ try {
         $targetX = [int]($micRect.Right + 22)
         $targetY = [int]($micRect.Top + ($micRect.Height / 2))
         [WinHelper]::ClickAt($targetX, $targetY)
-        Write-Output "CLICKED_MIC_NEIGHBOR:$targetX,$targetY"
-        exit 0
+        Finish-VoiceClick "CLICKED_MIC_NEIGHBOR:$targetX,$targetY"
       }
     }
   }
@@ -900,8 +918,7 @@ try {
     $cx = [int]($sumX / $count)
     $cy = [int]($sumY / $count)
     [WinHelper]::ClickAt($cx, $cy)
-    Write-Output "CLICKED_BLUE_BTN:$cx,$cy"
-    exit 0
+    Finish-VoiceClick "CLICKED_BLUE_BTN:$cx,$cy"
   }
 } catch {}
 
@@ -909,10 +926,11 @@ Write-Output "FOCUSED_APP"
 `;
     const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
     for (const w of hiddenWins) {
-      w.hide();
+      w.setIgnoreMouseEvents(true);
+      w.setOpacity(0);
     }
     if (hiddenWins.length > 0) {
-      await new Promise((r) => setTimeout(r, 220));
+      await new Promise((r) => setTimeout(r, 120));
     }
 
     let out = '';
@@ -921,7 +939,8 @@ Write-Output "FOCUSED_APP"
     } finally {
       for (const w of hiddenWins) {
         if (!w.isDestroyed()) {
-          w.showInactive();
+          w.setOpacity(1);
+          w.setIgnoreMouseEvents(false);
         }
       }
     }
@@ -942,5 +961,152 @@ Write-Output "FOCUSED_APP"
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal memanggil aplikasi ChatGPT: ${msg}` };
+  }
+}
+
+export async function endChatGptVoice(): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Hanya berjalan di Windows.' };
+  }
+  try {
+    const psScript = `
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class WinEndHelper {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+$prevHwnd = [WinEndHelper]::GetForegroundWindow()
+$proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+  ($_.ProcessName -match 'ChatGPT' -or $_.MainWindowTitle -match 'ChatGPT') -and $_.MainWindowHandle -ne 0
+} | Select-Object -First 1
+
+if (-not $proc) {
+  Write-Output "NOT_RUNNING"
+  exit 0
+}
+
+$hwnd = $proc.MainWindowHandle
+[WinEndHelper]::ShowWindow($hwnd, 9) | Out-Null
+[WinEndHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 250
+
+$ended = $false
+try {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+  $btnCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Button
+  )
+  $buttons = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+  foreach ($b in $buttons) {
+    $name = ($b.Current.Name + " " + $b.Current.AutomationId).Trim().ToLower()
+    if ($name -match 'end|close|exit|hang up|leave|stop voice|tutup|matikan|keluar' -and $name -notmatch 'minimize|maximize|close window') {
+      $invoke = $null
+      if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+        $ended = $true
+        break
+      }
+    }
+  }
+} catch {}
+
+if (-not $ended) {
+  [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+  Start-Sleep -Milliseconds 120
+  [System.Windows.Forms.SendKeys]::SendWait("^+o")
+}
+
+Start-Sleep -Milliseconds 150
+[WinEndHelper]::ShowWindow($hwnd, 6) | Out-Null
+if ($prevHwnd -ne [IntPtr]::Zero -and $prevHwnd -ne $hwnd) {
+  [WinEndHelper]::SetForegroundWindow($prevHwnd) | Out-Null
+}
+Write-Output "ENDED_VOICE"
+`;
+    const out = await runPowerShellRaw(psScript, 10000);
+    return { success: true, output: out || 'ENDED_VOICE' };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal mematikan telepon ChatGPT: ${msg}` };
+  }
+}
+
+export async function showChatGptWindow(): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Hanya berjalan di Windows.' };
+  }
+  try {
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class WinShowHelper {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+$proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+  ($_.ProcessName -match 'ChatGPT' -or $_.MainWindowTitle -match 'ChatGPT') -and $_.MainWindowHandle -ne 0
+} | Select-Object -First 1
+
+if (-not $proc) {
+  Write-Output "NOT_FOUND"
+  exit 0
+}
+[WinShowHelper]::ShowWindow($proc.MainWindowHandle, 3) | Out-Null
+[WinShowHelper]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
+Write-Output "SHOWN"
+`;
+    const out = await runPowerShellRaw(psScript, 6000);
+    if (out === 'NOT_FOUND') {
+      return { success: false, output: 'Jendela ChatGPT tidak ditemukan Bos.' };
+    }
+    return { success: true, output: 'Jendela ChatGPT ditampilkan di layar Bos.' };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal menampilkan ChatGPT: ${msg}` };
+  }
+}
+
+export async function hideChatGptWindow(): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Hanya berjalan di Windows.' };
+  }
+  try {
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class WinHideHelper {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+}
+"@
+$proc = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+  ($_.ProcessName -match 'ChatGPT' -or $_.MainWindowTitle -match 'ChatGPT') -and $_.MainWindowHandle -ne 0
+} | Select-Object -First 1
+
+if (-not $proc) {
+  Write-Output "NOT_FOUND"
+  exit 0
+}
+[WinHideHelper]::ShowWindow($proc.MainWindowHandle, 6) | Out-Null
+Write-Output "HIDDEN"
+`;
+    const out = await runPowerShellRaw(psScript, 6000);
+    if (out === 'NOT_FOUND') {
+      return { success: false, output: 'Jendela ChatGPT tidak ditemukan Bos.' };
+    }
+    return { success: true, output: 'Jendela ChatGPT disembunyikan ke latar belakang Bos.' };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal menyembunyikan ChatGPT: ${msg}` };
   }
 }

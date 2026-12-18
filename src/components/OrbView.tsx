@@ -5,6 +5,7 @@ interface OrbViewProps {
   isThinking: boolean;
   isListening: boolean;
   isSpeaking: boolean;
+  isGptCallActive?: boolean;
   ollamaOnline: boolean;
   onExpand: () => void;
   onQuickVoice: () => void;
@@ -14,28 +15,33 @@ export const OrbView: React.FC<OrbViewProps> = ({
   isThinking,
   isListening,
   isSpeaking,
+  isGptCallActive = false,
   ollamaOnline,
   onExpand,
   onQuickVoice,
 }) => {
-  const ringColor = isListening
-    ? 'border-cyan-300/90'
-    : isThinking
-      ? 'border-violet-400/85'
-      : 'border-sky-400/70';
+  const ringColor = isGptCallActive
+    ? 'border-emerald-400/90'
+    : isListening
+      ? 'border-cyan-300/90'
+      : isThinking
+        ? 'border-violet-400/85'
+        : 'border-sky-400/70';
 
   return (
     <div className="w-full h-full flex items-center justify-center drag-region relative orb-scene">
       {/* 3D Floating Container */}
       <div
         className={`relative w-24 h-24 rounded-full flex items-center justify-center orb-3d-space animate-float-3d transition-all duration-300 ${
-          isListening
-            ? 'drop-shadow-[0_0_22px_rgba(34,211,238,0.85)]'
-            : isThinking
-              ? 'drop-shadow-[0_0_22px_rgba(167,139,250,0.8)]'
-              : isSpeaking
-                ? 'drop-shadow-[0_0_24px_rgba(56,189,248,0.85)]'
-                : 'drop-shadow-[0_10px_18px_rgba(14,165,233,0.45)]'
+          isGptCallActive
+            ? 'drop-shadow-[0_0_22px_rgba(16,185,129,0.8)]'
+            : isListening
+              ? 'drop-shadow-[0_0_22px_rgba(34,211,238,0.85)]'
+              : isThinking
+                ? 'drop-shadow-[0_0_22px_rgba(167,139,250,0.8)]'
+                : isSpeaking
+                  ? 'drop-shadow-[0_0_24px_rgba(56,189,248,0.85)]'
+                  : 'drop-shadow-[0_10px_18px_rgba(14,165,233,0.45)]'
         }`}
       >
         {/* 3D Tilted Gyroscope Ring 1 */}
@@ -47,7 +53,11 @@ export const OrbView: React.FC<OrbViewProps> = ({
         {/* 3D Tilted Gyroscope Ring 2 */}
         <div
           className={`absolute inset-1 rounded-full border border-dashed ${
-            isListening ? 'border-cyan-200/80' : 'border-indigo-300/60'
+            isGptCallActive
+              ? 'border-emerald-200/80'
+              : isListening
+                ? 'border-cyan-200/80'
+                : 'border-indigo-300/60'
           } animate-orbit-2 pointer-events-none`}
         />
 
@@ -59,7 +69,11 @@ export const OrbView: React.FC<OrbViewProps> = ({
         {/* 3D Glassmorphic Sphere Core */}
         <button
           onClick={onExpand}
-          title="Klik untuk buka ULTRON (Alt+U)"
+          title={
+            isGptCallActive
+              ? 'Mode Telpon ChatGPT Aktif (klik untuk buka HUD / Matikan)'
+              : 'Klik untuk buka ULTRON (Alt+U)'
+          }
           className="no-drag relative w-16 h-16 rounded-full flex flex-col items-center justify-center cursor-pointer hover:scale-110 active:scale-95 transition-transform overflow-hidden border border-sky-300/50"
           style={{
             background:
@@ -76,23 +90,29 @@ export const OrbView: React.FC<OrbViewProps> = ({
           {/* Inner Glowing Core */}
           <div
             className={`w-5 h-5 rounded-full transition-all ${
-              isListening
-                ? 'bg-cyan-300 shadow-[0_0_18px_#22d3ee] animate-ping'
-                : isThinking
-                  ? 'bg-violet-400 shadow-[0_0_18px_#a78bfa] animate-pulse'
-                  : isSpeaking
-                    ? 'bg-sky-300 shadow-[0_0_20px_#38bdf8] animate-pulse'
-                    : 'bg-gradient-to-tr from-sky-500 via-cyan-300 to-white shadow-[0_0_14px_rgba(56,189,248,0.9)]'
+              isGptCallActive
+                ? 'bg-emerald-400 shadow-[0_0_18px_#34d399] animate-pulse'
+                : isListening
+                  ? 'bg-cyan-300 shadow-[0_0_18px_#22d3ee] animate-ping'
+                  : isThinking
+                    ? 'bg-violet-400 shadow-[0_0_18px_#a78bfa] animate-pulse'
+                    : isSpeaking
+                      ? 'bg-sky-300 shadow-[0_0_20px_#38bdf8] animate-pulse'
+                      : 'bg-gradient-to-tr from-sky-500 via-cyan-300 to-white shadow-[0_0_14px_rgba(56,189,248,0.9)]'
             }`}
           />
           <span className="mt-1 text-[7.5px] font-bold tracking-[0.22em] text-sky-100 drop-shadow">
-            ULTRON
+            {isGptCallActive ? 'GPT CALL' : 'ULTRON'}
           </span>
 
           {/* Status LED */}
           <span
             className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-slate-950 ${
-              ollamaOnline ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-500'
+              isGptCallActive
+                ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                : ollamaOnline
+                  ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                  : 'bg-slate-500'
             }`}
           />
         </button>

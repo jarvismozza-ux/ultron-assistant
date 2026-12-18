@@ -35,6 +35,7 @@ interface HudPanelProps {
   isListening: boolean;
   isTranscribing: boolean;
   isSpeaking: boolean;
+  isGptCallActive?: boolean;
   interimTranscript: string;
   voiceError: string | null;
   onUpdateSettings: (patch: Partial<UltronSettings>) => void;
@@ -58,6 +59,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   isListening,
   isTranscribing,
   isSpeaking,
+  isGptCallActive = false,
   interimTranscript,
   voiceError,
   onUpdateSettings,
@@ -291,6 +293,38 @@ export const HudPanel: React.FC<HudPanelProps> = ({
           <span>Skill</span>
         </button>
       </div>
+
+      {isGptCallActive && (
+        <div className="px-3 py-2 bg-emerald-500/12 border-b border-emerald-400/25 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>GPT Call Aktif (ULTRON Off)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => onSendMessage('show gpt')}
+              disabled={isThinking}
+              className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 transition-colors"
+            >
+              Show
+            </button>
+            <button
+              onClick={() => onSendMessage('hide gpt')}
+              disabled={isThinking}
+              className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-slate-100 transition-colors"
+            >
+              Hide
+            </button>
+            <button
+              onClick={() => onSendMessage('matikan telpon')}
+              disabled={isThinking}
+              className="px-2 py-0.5 rounded-md bg-rose-500/25 hover:bg-rose-500/40 border border-rose-400/35 text-rose-200 font-medium transition-colors"
+            >
+              Matikan
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Chat Messages Area with Animated Sci-Fi HUD Background */}
       <div className="relative flex-1 overflow-hidden">

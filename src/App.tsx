@@ -32,6 +32,7 @@ export function App() {
   const [isThinking, setIsThinking] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [liveToolEvents, setLiveToolEvents] = useState<ToolEvent[]>([]);
+  const [isGptCallActive, setIsGptCallActive] = useState(false);
 
   const {
     isListening,
@@ -157,6 +158,24 @@ export function App() {
           ollamaModel: settings.ollamaModel,
         });
 
+        const startedGptCall = response.toolsExecuted.some(
+          (t) => t.name === 'call_chatgpt_voice' && t.success
+        );
+        const endedGptCall = response.toolsExecuted.some(
+          (t) => t.name === 'end_chatgpt_voice' && t.success
+        );
+
+        let nextGptCallActive = isGptCallActive;
+        if (startedGptCall) {
+          nextGptCallActive = true;
+          setIsGptCallActive(true);
+          stopSpeaking();
+          stopListening();
+        } else if (endedGptCall) {
+          nextGptCallActive = false;
+          setIsGptCallActive(false);
+        }
+
         const assistantMsg: ChatMessage = {
           id: `${Date.now()}-bot`,
           role: 'assistant',
@@ -169,7 +188,9 @@ export function App() {
         };
 
         setMessages((prev) => [...prev, assistantMsg]);
-        speak(response.reply);
+        if (!nextGptCallActive) {
+          speak(response.reply);
+        }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         setMessages((prev) => [
@@ -190,7 +211,17 @@ export function App() {
         setLiveToolEvents([]);
       }
     },
-    [isThinking, messages, settings.enableLocalAiChat, settings.ollamaModel, settings.ollamaUrl, speak]
+    [
+      isGptCallActive,
+      isThinking,
+      messages,
+      settings.enableLocalAiChat,
+      settings.ollamaModel,
+      settings.ollamaUrl,
+      speak,
+      stopListening,
+      stopSpeaking,
+    ]
   );
 
   const handleToggleVoice = useCallback(() => {
@@ -198,13 +229,23 @@ export function App() {
       stopListening();
     } else {
       startListening((transcript) => {
+        if (isGptCallActive) {
+          const low = transcript.toLowerCase();
+          const isControlCmd =
+            /\b(matikan|tutup|stop|akhiri|selesai|putus|off)\s+(telpon|telepon|call|gpt|chatgpt|suara)\b/i.test(
+              low
+            ) ||
+            /\b(kembali|switch|balik)\s+(ke\s+)?ultron\b/i.test(low) ||
+            /\b(show|hide|tampilkan|sembunyikan)\b/i.test(low);
+          if (!isControlCmd) return;
+        }
         if (mode === 'orb') {
           switchMode('hud');
         }
         handleSendMessage(transcript);
       });
     }
-  }, [handleSendMessage, isListening, mode, startListening, stopListening, switchMode]);
+  }, [handleSendMessage, isGptCallActive, isListening, mode, startListening, stopListening, switchMode]);
 
   if (mode === 'orb') {
     return (
@@ -212,6 +253,7 @@ export function App() {
         isThinking={isThinking || isTranscribing}
         isListening={isListening}
         isSpeaking={isSpeaking}
+        isGptCallActive={isGptCallActive}
         ollamaOnline={true}
         onExpand={() => switchMode('hud')}
         onQuickVoice={handleToggleVoice}
@@ -231,6 +273,7 @@ export function App() {
       isListening={isListening}
       isTranscribing={isTranscribing}
       isSpeaking={isSpeaking}
+      isGptCallActive={isGptCallActive}
       interimTranscript={interimTranscript}
       voiceError={voiceError}
       onUpdateSettings={updateSettings}
