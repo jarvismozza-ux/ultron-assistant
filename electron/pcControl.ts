@@ -1,9 +1,12 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
+import fs from 'fs/promises';
+import path from 'path';
 import { promisify } from 'util';
 import os from 'os';
 import { BrowserWindow, clipboard, desktopCapturer, shell } from 'electron';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const isWindows = process.platform === 'win32';
 let bgMusicWindow: BrowserWindow | null = null;
 
@@ -54,12 +57,30 @@ async function runPowerShellRaw(script: string, timeoutMs = 15000): Promise<stri
     const { stdout, stderr } = await execAsync(script, { timeout: timeoutMs, windowsHide: true });
     return (stdout || stderr || '').trim();
   }
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  const { stdout, stderr } = await execAsync(
-    `powershell -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encoded}`,
-    { timeout: timeoutMs, windowsHide: true }
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `ultron_ps_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.ps1`
   );
-  return (stdout || stderr || '').trim();
+  await fs.writeFile(tmpFile, '\uFEFF' + script, 'utf8');
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        tmpFile,
+      ],
+      { timeout: timeoutMs, windowsHide: true }
+    );
+    return (stdout || stderr || '').trim();
+  } finally {
+    await fs.unlink(tmpFile).catch(() => {});
+  }
 }
 
 export async function openApp(appName: string): Promise<ToolResult> {
