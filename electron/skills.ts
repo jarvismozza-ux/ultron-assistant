@@ -437,7 +437,70 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
-  // 7. Search Local Files vs Search Web (multi-keyword + interactive picker!)
+  // 7. Direct Open File (e.g. "buka file laporan", "buka xls gaji", "bukain file word skripsi")
+  const hasOpenVerb = /\b(buka|bukain|bukakan|open|jalankan|jalanin)\b/i.test(lower);
+  const hasFileTypeWord =
+    /\b(file|dokumen|xls|xlsx|doc|docx|pdf|ppt|pptx|csv|txt)\b/i.test(lower);
+  const isOpenFileIntent = hasOpenVerb && hasFileTypeWord;
+
+  if (isOpenFileIntent) {
+    let extFilter: RegExp | null = null;
+    if (/\b(xls|xlsx|excel)\b/i.test(lower)) extFilter = /\.(xlsx?|csv)$/i;
+    else if (/\b(doc|docx|word)\b/i.test(lower)) extFilter = /\.docx?$/i;
+    else if (/\b(ppt|pptx|powerpoint)\b/i.test(lower)) extFilter = /\.pptx?$/i;
+    else if (/\bpdf\b/i.test(lower)) extFilter = /\.pdf$/i;
+
+    const fileQuery = cleanFiller(
+      lower.replace(
+        /\b(buka|bukain|bukakan|open|jalankan|jalanin|file|dokumen|bernama|namanya|di|microsoft|excel|word|powerpoint|xls|xlsx|doc|docx|pdf|ppt|pptx|csv|txt)\b/gi,
+        ' '
+      )
+    );
+
+    if (!fileQuery) {
+      return {
+        skillId: 'ask_file',
+        toolName: 'ask_slot',
+        args: { slot: 'file_search' },
+        nextPendingSlot: 'file_search',
+        run: async () => ({ success: true, output: 'waiting_file' }),
+        formatReply: () => 'File apa yang mau dibuka Bos? Sebut aja namanya!',
+      };
+    }
+
+    return {
+      skillId: 'open_file_direct',
+      toolName: 'open_local_path',
+      args: { query: fileQuery },
+      nextPendingSlot: 'pick_file',
+      run: async () => {
+        const res = await searchLocalFiles(fileQuery, false);
+        if (!res.success || !res.files?.length) return res;
+        const prioritized = extFilter
+          ? [...res.files.filter((f) => extFilter!.test(f)), ...res.files.filter((f) => !extFilter!.test(f))]
+          : res.files;
+        lastFoundFiles = prioritized;
+        const openRes = await openLocalPath(prioritized[0], false);
+        if (!openRes.success) return openRes;
+        return {
+          success: true,
+          output: `Dibuka: ${prioritized[0]}\n${prioritized.length > 1 ? `\nPilihan lain:\n${prioritized.map((f, i) => `${i + 1}. ${f}`).join('\n')}` : ''}`,
+          files: prioritized,
+        };
+      },
+      formatReply: (res) => {
+        if (!res.success) {
+          pendingSlot = null;
+          return res.output;
+        }
+        return res.files && res.files.length > 1
+          ? `Siap Bos, langsung aku buka yang paling cocok! Kalau bukan yang itu, sebut nomor 2-${res.files.length} ya:\n${res.output}`
+          : `Beres Bos! ${res.output}`;
+      },
+    };
+  }
+
+  // 7b. Search Local Files vs Search Web (multi-keyword + interactive picker!)
   const isLocalFileIntent =
     /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?|kata kunci|mengandung)\b/i.test(
       lower
