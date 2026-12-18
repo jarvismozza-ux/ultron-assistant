@@ -266,7 +266,14 @@ async function executeWebResearch(
   ctx?: SkillRunContext
 ): Promise<ToolResult> {
   ctx?.onStreamChunk?.(`🔍 Lagi nyari info terbaik buat "${query}"...`);
-  const results = existingResults.length > 0 ? existingResults : await searchWebSmart(query, 5);
+  let results = existingResults;
+  if (results.length === 0) {
+    const curatedQuery = /\b(daftar|review|ulasan)\b/i.test(query) ? query : `${query} daftar review`;
+    results = await searchWebSmart(curatedQuery, 7);
+    if (results.length === 0 && curatedQuery !== query) {
+      results = await searchWebSmart(query, 7);
+    }
+  }
 
   if (results.length === 0) {
     lastWebQuery = query;
@@ -334,7 +341,26 @@ async function executeWebResearch(
   }
 
   const bestDigest = digests[bestDigestIdx] || digests[0];
-  const highlight = trimSentence(bestDigest?.content || bestDigest?.snippet || '', 240);
+  const rawBody = bestDigest?.content || bestDigest?.snippet || '';
+  const sentences = rawBody
+    .split(/(?<=[.!?])\s+|\s+(?=\d+\.\s)/)
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        s.length >= 25 &&
+        s.length <= 220 &&
+        !/cookie|kebijakan privasi|syarat dan ketentuan|login|daftar sekarang|unduh aplikasi/i.test(
+          s
+        )
+    );
+  const concretePicks = sentences
+    .filter((s) => /^\d+\.|rp\s?\d|bintang|\bjl\.|\bmulai\b|\blokasi\b|\bfasilitas\b/i.test(s))
+    .slice(0, 4);
+  const highlight =
+    concretePicks.length > 0
+      ? concretePicks.map((s) => `• ${s}`).join('\n')
+      : trimSentence(rawBody, 280);
+
   const otherItems = finalLinks
     .filter((l) => l.url !== best.url)
     .slice(0, 3)
@@ -345,10 +371,9 @@ async function executeWebResearch(
     });
 
   const fallbackLines = [
-    `Beres Bos! Udah aku telusuri & langsung bukain web paling rekomen: **${best.title}** (${best.domain || ''}).`,
-    highlight ? `\nRingkasan isi:\n${highlight}` : '',
-    otherItems.length > 0 ? `\nOpsi lain yang bagus:\n${otherItems.join('\n')}` : '',
-    `\nKlik kartu di bawah buat buka web lain, atau bilang "telusuri nomor 2" buat baca detailnya!`,
+    `Beres Bos! Ini ringkasan langsung dari **${best.title}** (${best.domain || ''}) — halamannya juga udah aku bukain di browser:`,
+    highlight ? `\n${highlight}` : '',
+    otherItems.length > 0 ? `\nSumber lain yang bisa dicek:\n${otherItems.join('\n')}` : '',
   ]
     .filter(Boolean)
     .join('\n');

@@ -562,26 +562,40 @@ export async function searchWebSmart(query: string, limit = 5): Promise<WebLinkI
   return results.slice(0, limit);
 }
 
-const TRUSTED_DOMAINS = [
-  'traveloka.com',
-  'tiket.com',
-  'agoda.com',
-  'booking.com',
+const EDITORIAL_DOMAINS = [
   'tripadvisor.',
-  'pegipegi.com',
   'kompas.com',
   'detik.com',
   'cnnindonesia.com',
   'idntimes.com',
   'kumparan.com',
+  'liputan6.com',
+  'tempo.co',
+  'cnbcindonesia.com',
+  'pergikuliner.com',
+  'carisinyal.com',
+  'pricebook.co.id',
+  'popbela.com',
+  'hipwee.com',
   'wikipedia.org',
+  'google.com/maps',
+];
+
+const GENERIC_AGGREGATOR_DOMAINS = [
+  'traveloka.com',
+  'tiket.com',
+  'agoda.com',
+  'booking.com',
+  'hotels.com',
+  'hotelmurah.com',
+  'pegipegi.com',
+  'trivago.',
+  'expedia.',
+  'airbnb.',
   'tokopedia.com',
   'shopee.co.id',
+  'lazada.co.id',
   'blibli.com',
-  'halodoc.com',
-  'alodokter.com',
-  'pergikuliner.com',
-  'google.com/maps',
 ];
 
 const RECOM_KEYWORDS = [
@@ -596,6 +610,8 @@ const RECOM_KEYWORDS = [
   'populer',
   'favorit',
   'bintang',
+  'daftar',
+  'pilihan',
 ];
 
 const PENALTY_PATTERNS = [
@@ -616,7 +632,7 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
 
   return links
     .map((item, idx) => {
-      let score = (links.length - idx) * 3;
+      let score = (links.length - idx) * 2;
       const titleLow = (item.title || '').toLowerCase();
       const snippetLow = (item.snippet || '').toLowerCase();
       const urlLow = (item.url || '').toLowerCase();
@@ -625,11 +641,25 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
         if (titleLow.includes(tk)) score += 4;
         if (snippetLow.includes(tk)) score += 2;
       }
-      if (TRUSTED_DOMAINS.some((d) => urlLow.includes(d))) {
+      if (EDITORIAL_DOMAINS.some((d) => urlLow.includes(d))) {
+        score += 7;
+      }
+      if (
+        /\b\d+\s+(?:hotel|tempat|laptop|hp|villa|resort|restoran|wisata|rekomendasi|pilihan)\b/i.test(
+          titleLow
+        ) ||
+        /\b(daftar|ulasan|review|terbaik|rekomendasi)\b/i.test(titleLow)
+      ) {
         score += 6;
       }
       if (RECOM_KEYWORDS.some((kw) => titleLow.includes(kw) || snippetLow.includes(kw))) {
-        score += 3;
+        score += 2;
+      }
+      if (GENERIC_AGGREGATOR_DOMAINS.some((d) => urlLow.includes(d))) {
+        score -= 5;
+      }
+      if (/\b(deals|discounts|booking|promo|sewa|pesan)\b/i.test(titleLow)) {
+        score -= 3;
       }
       if (PENALTY_PATTERNS.some((p) => urlLow.includes(p))) {
         score -= 8;
