@@ -1,11 +1,18 @@
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
 import {
   callChatGptVoice,
   getClipboardText,
   getSystemStats,
+  lockWorkstation,
   mediaControl,
+  minimizeAllWindows,
   openApp,
+  openLocalPath,
   openUrl,
   playMusic,
+  saveScreenshotToPictures,
   searchLocalFiles,
   searchWeb,
   stopBackgroundMusic,
@@ -23,8 +30,10 @@ export interface SkillMatch {
   nextPendingSlot?: PendingSlot;
 }
 
-type PendingSlot = 'music' | 'open_app' | 'file_search' | 'web_search' | null;
+type PendingSlot = 'music' | 'open_app' | 'file_search' | 'web_search' | 'pick_file' | null;
 let pendingSlot: PendingSlot = null;
+let lastFoundFiles: string[] = [];
+const NOTES_FILE = path.join(os.homedir(), '.ultron-notes.json');
 
 const TYPO_DICTIONARY = [
   'buka',
@@ -164,10 +173,12 @@ const WEB_SHORTCUTS: Record<string, string> = {
 
 export const SKILL_LIST_INFO = [
   '• Telepon ChatGPT: "telepon ChatGPT" / "pengen ngobrol sama GPT"',
-  '• Putar lagu: "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
+  '• Putar lagu (latar): "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
   '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
-  '• Cari file PC: "cariin file skripsi" / "file laporan di mana ya"',
-  '• Cari di web: "googling resep nasi goreng"',
+  '• Cari file PC (kata kunci bebas): "cari file yang ada kata laporan 2026"',
+  '• Catatan cepat: "catat beli kopi" / "lihat catatan" / "hapus catatan"',
+  '• Hitung cepat: "hitung 25000 * 12" / "15% dari 200000"',
+  '• Kontrol layar & PC: "ambil screenshot", "minimize semua", "kunci layar"',
   '• Kontrol media: "pause", "skip lagu", "suara kekecilan", "berisik mute"',
   '• Info PC & Waktu: "laptop lemot nih cekin", "tadi copy apa", "jam berapa"',
 ].join('\n');
@@ -426,16 +437,19 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
-  // 7. Search Local Files vs Search Web (with interactive follow-up!)
+  // 7. Search Local Files vs Search Web (multi-keyword + interactive picker!)
   const isLocalFileIntent =
-    /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?)\b/i.test(
+    /\b(file|folder|dokumen|explorer|file explorer|komputer|laptop|pc|drive|desktop|downloads?|documents?|kata kunci|mengandung)\b/i.test(
       lower
-    ) && /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak)\b/i.test(lower);
+    ) &&
+    /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak|ada|yang)\b/i.test(
+      lower
+    );
 
   if (isLocalFileIntent) {
     const fileQuery = cleanFiller(
       lower.replace(
-        /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak|kemarin|tadi|file|folder|dokumen|di file explorer|di explorer|explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|bernama|namanya)\b/gi,
+        /\b(cari|cariin|carikan|nyari|temukan|temuin|mana|dimana|di mana|taro|simpan|letak|kemarin|tadi|file|folder|dokumen|di file explorer|di explorer|explorer|di komputer|di laptop|di pc|di desktop|di downloads?|di documents?|bernama|namanya|yang mengandung|mengandung|kata kunci|kata|kunci)\b/gi,
         ' '
       )
     );
@@ -448,8 +462,8 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         run: async () => ({ success: true, output: 'waiting_file' }),
         formatReply: () =>
           pick([
-            'File atau folder apa yang lagi dicari Bos?',
-            'Boleh Bos, sebutin aja nama file atau foldernya!',
+            'File atau folder yang mengandung kata apa yang lagi dicari Bos?',
+            'Boleh Bos, sebutin aja kata kunci nama file atau foldernya!',
           ]),
       };
     }
@@ -457,15 +471,22 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       skillId: 'file_search',
       toolName: 'search_files',
       args: { query: fileQuery },
-      nextPendingSlot: null,
-      run: async () => searchLocalFiles(fileQuery, true),
-      formatReply: (res) =>
-        res.success
-          ? `${pick([
-              'Ketemu Bos! File Explorer udah aku arahin ke lokasinya:',
-              'Dapet nih Bos! Ini hasil pencariannya:',
-            ])}\n${res.output}`
-          : res.output,
+      nextPendingSlot: 'pick_file',
+      run: async () => {
+        const res = await searchLocalFiles(fileQuery, false);
+        lastFoundFiles = res.files || [];
+        return res;
+      },
+      formatReply: (res) => {
+        if (!res.success || !res.files?.length) {
+          pendingSlot = null;
+          return res.output;
+        }
+        return `${pick([
+          `Ketemu ${res.files.length} hasil Bos!`,
+          `Dapet ${res.files.length} file/folder yang cocok Bos:`,
+        ])}\n${res.output}\n\nMau aku bukain nomor berapa? (atau bilang "buka foldernya")`;
+      },
     };
   }
 
@@ -561,9 +582,204 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 9. Handle Pending Follow-up Answer! (e.g. Bot asked "Mau lagu apa?", user replies "mahalini")
+  // 8b. Quick Notes (Catat / Lihat Catatan / Hapus Catatan)
+  if (/\b(hapus|bersihkan|kosongkan)\s*(semua\s*)?(catatan|note|notes|ingatan)\b/i.test(lower)) {
+    return {
+      skillId: 'clear_notes',
+      toolName: 'notes',
+      args: { action: 'clear' },
+      run: async () => {
+        await fs.writeFile(NOTES_FILE, '[]', 'utf8');
+        return { success: true, output: 'Semua catatan dihapus.' };
+      },
+      formatReply: () => pick(['Sip Bos, semua catatan udah aku bersihin!', 'Catatan udah kosong lagi Bos.']),
+    };
+  }
+
+  if (/\b(lihat|baca|cek|apa aja|daftar)\s*(catatan|note|notes)\b/i.test(lower)) {
+    return {
+      skillId: 'read_notes',
+      toolName: 'notes',
+      args: { action: 'read' },
+      run: async () => {
+        try {
+          const rawJson = await fs.readFile(NOTES_FILE, 'utf8');
+          const list = JSON.parse(rawJson) as string[];
+          if (!list.length) return { success: true, output: 'Catatan masih kosong Bos.' };
+          return { success: true, output: list.map((n, i) => `${i + 1}. ${n}`).join('\n') };
+        } catch {
+          return { success: true, output: 'Belum ada catatan tersimpan Bos.' };
+        }
+      },
+      formatReply: (res) => `Ini catatan kamu Bos:\n${res.output}`,
+    };
+  }
+
+  if (/^(?:tolong\s+)?(?:catat|catet|ingetin|ingat)\s+(.+)/i.test(lower)) {
+    const noteText = raw.replace(/^(?:tolong\s+)?(?:catat|catet|ingetin|ingat)\s+/i, '').trim();
+    if (noteText) {
+      return {
+        skillId: 'save_note',
+        toolName: 'notes',
+        args: { action: 'add', text: noteText },
+        run: async () => {
+          let list: string[] = [];
+          try {
+            list = JSON.parse(await fs.readFile(NOTES_FILE, 'utf8')) as string[];
+          } catch {
+            list = [];
+          }
+          list.push(noteText);
+          await fs.writeFile(NOTES_FILE, JSON.stringify(list, null, 2), 'utf8');
+          return { success: true, output: `Tersimpan: "${noteText}"` };
+        },
+        formatReply: () =>
+          pick([
+            `Oke Bos, udah aku catat: "${noteText}"!`,
+            `Siap, "${noteText}" masuk ke buku catatan aku Bos.`,
+          ]),
+      };
+    }
+  }
+
+  // 8c. Quick Math Calculator
+  const mathMatch = lower.match(/(?:hitung|berapakah|berapa)\s+([0-9+\-*/().,%\s]+|.+dari\s+[0-9.,]+)/i);
+  if (mathMatch || /^[0-9]+(?:\.[0-9]+)?\s*[+\-*/x×÷]\s*[0-9]+/.test(lower)) {
+    const exprRaw = (mathMatch?.[1] || lower)
+      .replace(/x|×/gi, '*')
+      .replace(/÷/g, '/')
+      .replace(/,/g, '.')
+      .replace(/(\d+(?:\.\d+)?)%\s*dari\s*(\d+(?:\.\d+)?)/i, '($1/100)*$2')
+      .replace(/[^0-9+\-*/().\s]/g, '')
+      .trim();
+    if (exprRaw && /[0-9]/.test(exprRaw) && /[+\-*/]/.test(exprRaw)) {
+      try {
+        const val = Function(`"use strict"; return (${exprRaw})`)() as number;
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          const formatted = Number.isInteger(val) ? val.toLocaleString('id-ID') : val.toFixed(2);
+          return {
+            skillId: 'calc',
+            toolName: 'calculator',
+            args: { expression: exprRaw },
+            run: async () => ({ success: true, output: formatted }),
+            formatReply: () => pick([`Hasilnya ${formatted} Bos!`, `Gampang Bos, jawabannya ${formatted}.`]),
+          };
+        }
+      } catch {
+        // ignore invalid math
+      }
+    }
+  }
+
+  // 8d. Screenshot / Minimize All / Lock Screen
+  if (/\b(ambil|simpan|foto)\s*(screenshot|layar|tangkapan layar)\b/i.test(lower)) {
+    return {
+      skillId: 'screenshot',
+      toolName: 'save_screenshot',
+      args: {},
+      run: async () => saveScreenshotToPictures(),
+      formatReply: (res) =>
+        res.success ? `Cekrek! ${res.output}` : res.output,
+    };
+  }
+
+  if (/\b(minimize|minimise|bersihin|kosongin)\s*(semua|layar|jendela|desktop)\b/i.test(lower)) {
+    return {
+      skillId: 'minimize_all',
+      toolName: 'minimize_all',
+      args: {},
+      run: async () => minimizeAllWindows(),
+      formatReply: () => pick(['Beres Bos, semua jendela udah dirapiin ke taskbar!', 'Layar bersih Bos!']),
+    };
+  }
+
+  if (/\b(kunci|lock)\s*(layar|pc|komputer|laptop|windows)\b/i.test(lower)) {
+    return {
+      skillId: 'lock_pc',
+      toolName: 'lock_workstation',
+      args: {},
+      run: async () => lockWorkstation(),
+      formatReply: () => 'Siap Bos, layar PC dikunci!',
+    };
+  }
+
+  // 8e. Interactive Jokes & Mood
+  if (/\b(joke|lelucon|lucu|ngakak|hibur)\b/i.test(lower)) {
+    return {
+      skillId: 'joke',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'joke' }),
+      formatReply: () =>
+        pick([
+          'Kenapa programmer sering salah bedain Halloween sama Natal? Karena Oct 31 sama dengan Dec 25 Bos! Haha.',
+          'Laptop apa yang paling galak? Laptop yang kalau dibuka langsung nge-hang, bikin emosi Bos!',
+          'Kenapa komputer gak pernah masuk angin? Karena dia punya Windows, tapi gak pernah dibuka beneran!',
+        ]),
+    };
+  }
+
+  if (/\b(capek|lelah|pusing|stres|semangat|motivasi)\b/i.test(lower)) {
+    return {
+      skillId: 'mood',
+      toolName: 'chat_reply',
+      args: {},
+      run: async () => ({ success: true, output: 'mood' }),
+      formatReply: () =>
+        pick([
+          'Istirahat bentar Bos, minum air dulu! Mau aku puterin lagu santai biar rileks?',
+          'Semangat Bos! Satu-satu beres kok, kalau capek bilang aja nanti aku setelin musik.',
+        ]),
+    };
+  }
+
+  // 9. Handle Pending Follow-up Answer!
   if (pendingSlot) {
     const slotValue = cleanFiller(lower);
+    if (pendingSlot === 'pick_file' && lastFoundFiles.length > 0) {
+      const wantFolder = /\b(folder|lokasinya|direktori|explorer)\b/i.test(lower);
+      const ordinalMap: Record<string, number> = {
+        pertama: 1,
+        satu: 1,
+        kedua: 2,
+        dua: 2,
+        ketiga: 3,
+        tiga: 3,
+        keempat: 4,
+        empat: 4,
+        kelima: 5,
+        lima: 5,
+      };
+      const numMatch = lower.match(/\d+/);
+      let pickedIdx = numMatch ? parseInt(numMatch[0], 10) : 0;
+      if (!pickedIdx) {
+        for (const [word, idx] of Object.entries(ordinalMap)) {
+          if (lower.includes(word)) {
+            pickedIdx = idx;
+            break;
+          }
+        }
+      }
+      if (!pickedIdx && wantFolder) pickedIdx = 1;
+
+      if (pickedIdx >= 1 && pickedIdx <= lastFoundFiles.length) {
+        const chosen = lastFoundFiles[pickedIdx - 1];
+        return {
+          skillId: 'open_found_file',
+          toolName: 'open_local_path',
+          args: { path: chosen, revealInExplorer: wantFolder },
+          nextPendingSlot: null,
+          run: async () => openLocalPath(chosen, wantFolder),
+          formatReply: (res) =>
+            res.success
+              ? wantFolder
+                ? `Siap Bos, File Explorer udah kebuka ke nomor ${pickedIdx}!`
+                : `Beres Bos, file nomor ${pickedIdx} udah aku buka!`
+              : res.output,
+        };
+      }
+    }
+
     if (slotValue) {
       const currentSlot = pendingSlot;
       if (currentSlot === 'music') {
@@ -587,10 +803,19 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
           skillId: 'file_search',
           toolName: 'search_files',
           args: { query: slotValue },
-          nextPendingSlot: null,
-          run: async () => searchLocalFiles(slotValue, true),
-          formatReply: (res) =>
-            res.success ? `Ketemu Bos!\n${res.output}` : res.output,
+          nextPendingSlot: 'pick_file',
+          run: async () => {
+            const res = await searchLocalFiles(slotValue, false);
+            lastFoundFiles = res.files || [];
+            return res;
+          },
+          formatReply: (res) => {
+            if (!res.success || !res.files?.length) {
+              pendingSlot = null;
+              return res.output;
+            }
+            return `Ketemu ${res.files.length} hasil Bos!\n${res.output}\n\nMau aku bukain nomor berapa? (atau bilang "buka foldernya")`;
+          },
         };
       }
       if (currentSlot === 'web_search') {

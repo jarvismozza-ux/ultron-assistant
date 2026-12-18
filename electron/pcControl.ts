@@ -11,6 +11,7 @@ export interface ToolResult {
   success: boolean;
   output: string;
   imageBase64?: string;
+  files?: string[];
 }
 
 const APP_ALIASES: Record<string, string> = {
@@ -359,16 +360,86 @@ export async function captureScreen(): Promise<ToolResult> {
   }
 }
 
-export async function searchLocalFiles(query: string, openInExplorer = true): Promise<ToolResult> {
-  const cleanQuery = query.trim().replace(/"/g, '');
-  if (!cleanQuery) {
-    return { success: false, output: 'Nama file atau folder yang dicari masih kosong.' };
+export async function openLocalPath(
+  targetPath: string,
+  revealInExplorer = false
+): Promise<ToolResult> {
+  try {
+    if (revealInExplorer && isWindows) {
+      await runPowerShellRaw(`Start-Process "explorer.exe" "/select,\`"${targetPath.replace(/"/g, '')}\`""`);
+      return { success: true, output: `Membuka File Explorer di lokasi: ${targetPath}` };
+    }
+    const errMsg = await shell.openPath(targetPath);
+    if (errMsg) {
+      return { success: false, output: `Gagal membuka ${targetPath}: ${errMsg}` };
+    }
+    return { success: true, output: `Berhasil membuka: ${targetPath}` };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      output: `Gagal membuka file: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function saveScreenshotToPictures(): Promise<ToolResult> {
+  try {
+    const shot = await captureScreen();
+    if (!shot.success || !shot.imageBase64) return shot;
+    const fs = await import('fs/promises');
+    const pathMod = await import('path');
+    const picDir = pathMod.join(os.homedir(), 'Pictures');
+    await fs.mkdir(picDir, { recursive: true });
+    const filename = `ULTRON_${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
+    const fullPath = pathMod.join(picDir, filename);
+    await fs.writeFile(fullPath, Buffer.from(shot.imageBase64, 'base64'));
+    return { success: true, output: `Screenshot tersimpan di: ${fullPath}`, files: [fullPath] };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      output: `Gagal simpan screenshot: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function minimizeAllWindows(): Promise<ToolResult> {
+  try {
+    if (isWindows) {
+      await runPowerShellRaw(`(New-Object -ComObject Shell.Application).MinimizeAll()`);
+    }
+    return { success: true, output: 'Semua jendela diminimize ke desktop.' };
+  } catch (err: unknown) {
+    return { success: false, output: `Gagal minimize: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+export async function lockWorkstation(): Promise<ToolResult> {
+  try {
+    if (isWindows) {
+      await runPowerShellRaw(`rundll32.exe user32.dll,LockWorkStation`);
+    }
+    return { success: true, output: 'Layar PC dikunci.' };
+  } catch (err: unknown) {
+    return { success: false, output: `Gagal kunci layar: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+export async function searchLocalFiles(query: string, openInExplorer = false): Promise<ToolResult> {
+  const cleanQuery = query.trim().replace(/["'`]/g, '');
+  const keywords = cleanQuery
+    .split(/\s+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length >= 2);
+
+  if (keywords.length === 0) {
+    return { success: false, output: 'Kata kunci nama file atau folder yang dicari masih kosong.' };
   }
 
   try {
     if (isWindows) {
+      const kwArrayPs = keywords.map((k) => `"${k}"`).join(',');
       const psScript = `
-$q = "${cleanQuery}"
+$keywords = @(${kwArrayPs})
 $roots = @(
   [Environment]::GetFolderPath('Desktop'),
   [Environment]::GetFolderPath('MyDocuments'),
@@ -376,45 +447,73 @@ $roots = @(
   [Environment]::GetFolderPath('MyPictures'),
   [Environment]::GetFolderPath('MyVideos'),
   [Environment]::GetFolderPath('MyMusic'),
-  "C:\\ultron"
+  "C:\\ultron",
+  "D:\\",
+  "E:\\"
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
 
-$results = @()
+$allMatches = @()
+$partialMatches = @()
+
 foreach ($r in $roots) {
-  $found = Get-ChildItem -Path $r -Recurse -Depth 4 -Filter "*$q*" -ErrorAction SilentlyContinue | Select-Object -First 6
-  if ($found) { $results += $found }
-  if ($results.Count -ge 8) { break }
+  $depth = if ($r -match '^[DE]:\\\\$') { 3 } else { 4 }
+  $items = Get-ChildItem -Path $r -Recurse -Depth $depth -ErrorAction SilentlyContinue
+  foreach ($item in $items) {
+    $nameLower = $item.Name.ToLower()
+    $hitCount = 0
+    foreach ($kw in $keywords) {
+      if ($nameLower.Contains($kw.ToLower())) { $hitCount++ }
+    }
+    if ($hitCount -eq $keywords.Count) {
+      $allMatches += $item.FullName
+      if ($allMatches.Count -ge 8) { break }
+    } elseif ($hitCount -gt 0 -and $partialMatches.Count -lt 8) {
+      $partialMatches += $item.FullName
+    }
+  }
+  if ($allMatches.Count -ge 8) { break }
 }
 
-if ($results.Count -eq 0) {
+$final = if ($allMatches.Count -gt 0) { $allMatches } else { $partialMatches }
+if ($final.Count -eq 0) {
   Write-Output "NOT_FOUND"
   exit 0
 }
 
-$first = $results[0].FullName
+$first = $final[0]
 ${openInExplorer ? 'Start-Process "explorer.exe" "/select,`"$first`""' : ''}
-$results | Select-Object -First 8 | ForEach-Object { $_.FullName }
+$final | Select-Object -First 8
 `;
-      const out = await runPowerShellRaw(psScript, 15000);
+      const out = await runPowerShellRaw(psScript, 18000);
       if (!out || out === 'NOT_FOUND') {
         return {
           success: false,
-          output: `File atau folder dengan nama "${cleanQuery}" tidak ditemukan di Desktop, Documents, Downloads, Pictures, Videos, atau Music.`,
+          output: `Belum ketemu file/folder yang mengandung kata "${cleanQuery}" di Desktop, Documents, Downloads, Pictures, Videos, Music, atau Drive D/E.`,
         };
       }
+      const files = out
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
       return {
         success: true,
-        output: `Ditemukan di PC (${openInExplorer ? 'File Explorer dibuka ke lokasi pertama' : ''}):\n${out}`,
+        output: files.map((f, i) => `${i + 1}. ${f}`).join('\n'),
+        files,
       };
     }
 
     const { stdout } = await execAsync(
-      `find ~ -maxdepth 4 -iname "*${cleanQuery}*" 2>/dev/null | head -n 8`,
-      { timeout: 10000 }
+      `find ~ -maxdepth 4 -iname "*${keywords[0]}*" 2>/dev/null | head -n 8`,
+      { timeout: 10000, windowsHide: true }
     );
+    const files = stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
     return {
-      success: Boolean(stdout.trim()),
-      output: stdout.trim() || `File "${cleanQuery}" tidak ditemukan.`,
+      success: files.length > 0,
+      output: files.length > 0 ? files.map((f, i) => `${i + 1}. ${f}`).join('\n') : `File "${cleanQuery}" tidak ditemukan.`,
+      files,
     };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
