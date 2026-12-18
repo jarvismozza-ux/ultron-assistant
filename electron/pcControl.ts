@@ -907,14 +907,38 @@ try {
 
 Write-Output "FOCUSED_APP"
 `;
-    const out = await runPowerShellRaw(psScript, 15000);
+    const hiddenWins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+    for (const w of hiddenWins) {
+      w.hide();
+    }
+    if (hiddenWins.length > 0) {
+      await new Promise((r) => setTimeout(r, 220));
+    }
+
+    let out = '';
+    try {
+      out = await runPowerShellRaw(psScript, 15000);
+    } finally {
+      for (const w of hiddenWins) {
+        if (!w.isDestroyed()) {
+          w.showInactive();
+        }
+      }
+    }
+
     if (out === 'NOT_FOUND_ON_TASKBAR') {
       return {
         success: false,
         output: 'Aplikasi ChatGPT tidak ditemukan di Taskbar atau PC kamu Bos.',
       };
     }
-    return { success: true, output: out || 'FOCUSED_APP' };
+    if (!out.startsWith('CLICKED_')) {
+      return {
+        success: false,
+        output: 'Aplikasi ChatGPT sudah dibuka, tapi tombol biru Voice-nya belum ketemu di layar Bos.',
+      };
+    }
+    return { success: true, output: out };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal memanggil aplikasi ChatGPT: ${msg}` };
