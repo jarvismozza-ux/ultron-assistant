@@ -19,6 +19,7 @@ import {
   readActiveScreen,
   saveScreenshotToPictures,
   ScreenSnapshot,
+  scrollScreen,
   searchLocalFiles,
   searchWeb,
   searchWebSmart,
@@ -590,7 +591,7 @@ async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
     for (const tk of tokens) {
       if (elLow.includes(tk)) score += 4;
     }
-    if (el.type === 'button') score += 1;
+    if (score > 0 && (el.type === 'link' || el.type === 'button')) score += 2;
     if (score > bestScore) {
       bestScore = score;
       bestEl = el;
@@ -604,6 +605,16 @@ async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
     };
   }
 
+  if (bestEl.x > 0 && bestEl.y > 0) {
+    const clickRes = await clickScreenPoint(bestEl.x, bestEl.y, snap.hwnd);
+    if (clickRes.success) {
+      return {
+        success: true,
+        output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}.`,
+      };
+    }
+  }
+
   if (bestEl.url && /^https?:\/\//i.test(bestEl.url)) {
     await openUrl(bestEl.url);
     return {
@@ -612,11 +623,9 @@ async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
     };
   }
 
-  const clickRes = await clickScreenPoint(bestEl.x, bestEl.y, snap.hwnd);
-  if (!clickRes.success) return clickRes;
   return {
-    success: true,
-    output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}.`,
+    success: false,
+    output: `Gagal klik "${bestEl.name}" di layar ${snap.processName || 'aktif'} Bos.`,
   };
 }
 
@@ -951,15 +960,47 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
-  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka di layar", "pencet tombol login")
+  // 7a-1. Scroll active non-ULTRON window ("scroll pelan2", "scroll ke atas", "gulir ke bawah")
+  const wantsScroll =
+    /\b(scroll|gulir|geser)\b/i.test(lower) ||
+    /^(?:tolong\s+|coba\s+)?(?:turun|naik)\s+(?:dikit|sedikit|pelan|pelan2|pelan-pelan|bawah|atas)$/i.test(
+      lower
+    );
+  if (wantsScroll && !/\b(screenshot|tangkapan\s*layar)\b/i.test(lower)) {
+    const scrollDir: 'up' | 'down' = /\b(atas|up|naik)\b/i.test(lower) ? 'up' : 'down';
+    const scrollSpeed: 'slow' | 'normal' | 'fast' = /\b(pelan|pelan2|pelan-pelan|perlahan|slow|dikit|sedikit)\b/i.test(
+      lower
+    )
+      ? 'slow'
+      : /\b(cepat|cepet|kenceng|banyak|fast)\b/i.test(lower)
+        ? 'fast'
+        : 'normal';
+    return {
+      skillId: 'scroll_screen',
+      toolName: 'scroll_screen',
+      args: { direction: scrollDir, speed: scrollSpeed },
+      nextPendingSlot: null,
+      run: async () => scrollScreen(scrollDir, scrollSpeed),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka", "coba cek yang ini, yang hotel A")
   const clickMatch = lower.match(/^(?:tolong\s+|coba\s+)?(?:klik|pencet|tekan|click)\s+(.+)/i);
+  const naturalPickMatch = lower.match(
+    /^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|bukakan|pilih|lihat|liat)\s+(?:yang\s+ini\s*,?\s*)?(?:yang|yg)\s+(.+)/i
+  );
   const pickedNumForWeb = parsePickedIndex(lower);
-  if (
-    clickMatch &&
-    !(pickedNumForWeb > 0 && lastWebResults.length > 0 && /\b(nomor|no|pilihan|hasil)\b|\b\d+\b/.test(lower))
-  ) {
+  const isPickedNumberWithWeb =
+    pickedNumForWeb > 0 && lastWebResults.length > 0 && /\b(nomor|no|pilihan|hasil)\b|\b\d+\b/.test(lower);
+  const isScreenOrFileMeta = /\b(layar|screen|halaman|tab|file|dokumen|rekomen|rekomendasi)\b/i.test(lower);
+  const rawClickTarget = clickMatch?.[1] || (!isScreenOrFileMeta ? naturalPickMatch?.[1] : undefined);
+  if (rawClickTarget && !isPickedNumberWithWeb) {
     const targetLabel = cleanFiller(
-      clickMatch[1].replace(/\b(tombol|button|link|web|menu|tulisan|di\s*layar|pada\s*layar|di\s*chrome|di\s*browser)\b/gi, ' ')
+      rawClickTarget.replace(
+        /\b(tombol|button|link|web|menu|tulisan|di\s*layar|pada\s*layar|di\s*chrome|di\s*browser|yang\s*ini|yang|yg|itu|ini|misal|aja|saja)\b/gi,
+        ' '
+      )
     );
     if (targetLabel) {
       return {
@@ -1243,12 +1284,18 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     const researchQuery = /\b(terbaik|bagus|best|murah|review|rating)\b/i.test(cleanTopic)
       ? cleanTopic
       : `${cleanTopic} terbaik`;
+    const shouldOpenBrowser = /\b(cari|cariin|carikan|nyari|search|googling|browser|google)\b/i.test(lower);
     return {
       skillId: 'web_research',
       toolName: 'web_research',
       args: { query: researchQuery },
       nextPendingSlot: 'pick_web',
-      run: async (ctx) => executeWebResearch(researchQuery, [], null, ctx),
+      run: async (ctx) => {
+        if (shouldOpenBrowser) {
+          await searchWeb(researchQuery, 'google');
+        }
+        return executeWebResearch(researchQuery, [], null, ctx);
+      },
       formatReply: (res) => res.output,
     };
   }

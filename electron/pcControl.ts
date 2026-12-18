@@ -1270,6 +1270,10 @@ try {
   }
 } catch {}
 
+$cropOriginX = [double]$rect.Left
+$cropOriginY = [double]$rect.Top
+$cropScaleX = 1.0
+$cropScaleY = 1.0
 $ocrText = ""
 $cropPng = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ultron_ocr_crop_" + [Guid]::NewGuid().ToString("N") + ".png")
 try {
@@ -1288,6 +1292,10 @@ try {
       $cropBmp = $fullBmp.Clone((New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), $fullBmp.PixelFormat)
       $cropBmp.Save($cropPng, [System.Drawing.Imaging.ImageFormat]::Png)
       $cropBmp.Dispose()
+      $cropOriginX = [double]$phys.Left + ($cx / $scaleX)
+      $cropOriginY = [double]$phys.Top + ($cy / $scaleY)
+      $cropScaleX = $scaleX
+      $cropScaleY = $scaleY
       $croppedOk = $true
     }
     $fullBmp.Dispose()
@@ -1307,6 +1315,10 @@ try {
       $gfx.Dispose()
       $capBmp.Save($cropPng, [System.Drawing.Imaging.ImageFormat]::Png)
       $capBmp.Dispose()
+      $cropOriginX = [double]$cLeft
+      $cropOriginY = [double]$cTop
+      $cropScaleX = 1.0
+      $cropScaleY = 1.0
       $croppedOk = $true
     }
   }
@@ -1343,7 +1355,38 @@ try {
       $softBmp = Await-WinRT ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
       $ocrRes = Await-WinRT ($ocrEngine.RecognizeAsync($softBmp)) ([Windows.Media.Ocr.OcrResult])
       if ($ocrRes -and $ocrRes.Lines) {
-        $ocrLines = @($ocrRes.Lines | ForEach-Object { $_.Text })
+        $ocrLines = New-Object System.Collections.Generic.List[string]
+        $ocrCount = 0
+        foreach ($ln in $ocrRes.Lines) {
+          $lnTxt = ($ln.Text + "").Trim()
+          if (-not $lnTxt) { continue }
+          $ocrLines.Add($lnTxt)
+          if ($ocrCount -lt 60 -and $lnTxt.Length -ge 3 -and $ln.Words -and $ln.Words.Count -gt 0) {
+            $minX = [double]::MaxValue
+            $minY = [double]::MaxValue
+            $maxX = 0.0
+            $maxY = 0.0
+            foreach ($wd in $ln.Words) {
+              $r = $wd.BoundingRect
+              if ($r.X -lt $minX) { $minX = $r.X }
+              if ($r.Y -lt $minY) { $minY = $r.Y }
+              if (($r.X + $r.Width) -gt $maxX) { $maxX = $r.X + $r.Width }
+              if (($r.Y + $r.Height) -gt $maxY) { $maxY = $r.Y + $r.Height }
+            }
+            if ($maxX -gt $minX -and $maxY -gt $minY) {
+              $lx = [int][Math]::Round($cropOriginX + (($minX + $maxX) / 2.0) / $cropScaleX)
+              $ly = [int][Math]::Round($cropOriginY + (($minY + $maxY) / 2.0) / $cropScaleY)
+              $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+              $elMap["name"] = $lnTxt
+              $elMap["type"] = "ocr_line"
+              $elMap["url"] = ""
+              $elMap["x"] = $lx
+              $elMap["y"] = $ly
+              $elements.Add($elMap)
+              $ocrCount++
+            }
+          }
+        }
         $ocrText = ($ocrLines -join "\`n").Trim()
       }
       if ($softBmp) { $softBmp.Dispose() }
@@ -1358,15 +1401,18 @@ $uiaText = ($uiaSnippets -join " ").Trim()
 if ($uiaText.Length -gt 1800) { $uiaText = $uiaText.Substring(0, 1800) }
 if ($ocrText.Length -gt 2400) { $ocrText = $ocrText.Substring(0, 2400) }
 
-$finalJson = @{
-  hwnd = $targetHwnd.ToInt64()
-  processName = [string]$procName
-  windowTitle = [string]$winTitle
-  url = [string]$browserUrl
-  ocrText = [string]$ocrText
-  uiaText = [string]$uiaText
-  elements = @($elements)
-} | ConvertTo-Json -Depth 5 -Compress
+Add-Type -AssemblyName System.Web.Extensions
+$payload = New-Object "System.Collections.Generic.Dictionary[string, object]"
+$payload["hwnd"] = $targetHwnd.ToInt64()
+$payload["processName"] = [string]$procName
+$payload["windowTitle"] = [string]$winTitle
+$payload["url"] = [string]$browserUrl
+$payload["ocrText"] = [string]$ocrText
+$payload["uiaText"] = [string]$uiaText
+$payload["elements"] = $elements.ToArray()
+$serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+$serializer.MaxJsonLength = 4194304
+$finalJson = $serializer.Serialize($payload)
 [System.IO.File]::WriteAllText($outJsonPath, $finalJson, [System.Text.Encoding]::UTF8)
 `;
 
@@ -1515,6 +1561,110 @@ Write-Output "CLICKED"
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal klik di layar: ${msg}` };
+  }
+}
+
+export async function scrollScreen(
+  direction: 'down' | 'up' = 'down',
+  speed: 'slow' | 'normal' | 'fast' = 'normal'
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Scroll layar hanya berjalan di Windows.' };
+  }
+  try {
+    const steps = speed === 'slow' ? 10 : speed === 'fast' ? 8 : 6;
+    const magnitude = speed === 'slow' ? 65 : speed === 'fast' ? 200 : 120;
+    const stepDelta = direction === 'up' ? magnitude : -magnitude;
+    const delayMs = speed === 'slow' ? 95 : speed === 'fast' ? 25 : 45;
+    const skipPid = process.pid;
+
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class ScrollHelper {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
+
+  public static IntPtr FindTopWindow(int skipPid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") return true;
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title) || title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      if ((r.Right - r.Left) < 260 || (r.Bottom - r.Top) < 180) return true;
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+[ScrollHelper]::SetProcessDPIAware() | Out-Null
+$hwnd = [ScrollHelper]::FindTopWindow(${skipPid})
+if ($hwnd -eq [IntPtr]::Zero) {
+  Write-Output "NO_WINDOW"
+  exit 0
+}
+$r = New-Object ScrollHelper+RECT
+[ScrollHelper]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+$cx = [int](($r.Left + $r.Right) / 2)
+$cy = [int](($r.Top + $r.Bottom) / 2)
+[ScrollHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 120
+[ScrollHelper]::SetCursorPos($cx, $cy) | Out-Null
+Start-Sleep -Milliseconds 40
+for ($i = 0; $i -lt ${steps}; $i++) {
+  [ScrollHelper]::mouse_event(0x0800, 0, 0, ${stepDelta}, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds ${delayMs}
+}
+Write-Output "SCROLLED"
+`;
+    const out = (await runPowerShellRaw(psScript, 10000)).trim();
+    if (out.includes('NO_WINDOW')) {
+      return { success: false, output: 'Tidak ada jendela aplikasi aktif yang bisa di-scroll Bos.' };
+    }
+    const dirLabel = direction === 'up' ? 'ke atas' : 'ke bawah';
+    const speedLabel = speed === 'slow' ? 'pelan-pelan' : speed === 'fast' ? 'cepat' : '';
+    return {
+      success: true,
+      output: `Siap Bos, sudah ku-scroll ${dirLabel}${speedLabel ? ` ${speedLabel}` : ''}!`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal scroll layar: ${msg}` };
   }
 }
 
