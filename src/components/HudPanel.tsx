@@ -292,35 +292,56 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         </button>
       </div>
 
-      {/* Chat Messages Area */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-        {messages.length === 0 && (
-          <div className="h-full flex flex-col items-center justify-center text-center px-5">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-400/30 flex items-center justify-center mb-3 shadow-[0_0_28px_rgba(56,189,248,0.2)]">
-              <Sparkles className="w-6 h-6 text-sky-300" />
-            </div>
-            <h3 className="text-sm font-semibold text-slate-100">ULTRON Siap Bos!</h3>
-            <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-              Ngobrol santai atau kasih perintah PC langsung: <br />
-              <span className="text-sky-300">"Lagi pengen dengerin lagu nih"</span>,{' '}
-              <span className="text-sky-300">"Bukain Chrome"</span>, atau{' '}
-              <span className="text-emerald-300">"Telepon ChatGPT"</span>.
-            </p>
-          </div>
-        )}
+      {/* Chat Messages Area with Animated Sci-Fi HUD Background */}
+      <div className="relative flex-1 overflow-hidden">
+        {/* Background Layer 1: Micro-grid & dot matrix */}
+        <div className="absolute inset-0 hud-grid-bg opacity-80 pointer-events-none" />
 
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
-          >
+        {/* Background Layer 2: Drifting ambient aurora glows */}
+        <div className="absolute -top-12 -left-10 w-56 h-56 rounded-full bg-sky-500/15 blur-3xl animate-aurora pointer-events-none" />
+        <div
+          className="absolute -bottom-16 -right-10 w-64 h-64 rounded-full bg-indigo-500/15 blur-3xl animate-aurora pointer-events-none"
+          style={{ animationDelay: '-4s' }}
+        />
+
+        {/* Background Layer 3: Faint Holographic Arc-Reactor Watermark */}
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.07] orb-scene">
+          <div className="relative w-52 h-52 orb-3d-space">
+            <div className="absolute inset-0 rounded-full border-2 border-sky-400 animate-orbit-1" />
+            <div className="absolute inset-4 rounded-full border border-dashed border-cyan-300 animate-orbit-2" />
+            <div className="absolute inset-8 rounded-full border border-indigo-300 animate-orbit-3" />
+          </div>
+        </div>
+
+        {/* Scrollable Chat Content */}
+        <div className="relative z-10 h-full overflow-y-auto p-3.5 space-y-3">
+          {messages.length === 0 && (
+            <div className="h-full flex flex-col items-center justify-center text-center px-5">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-400/35 backdrop-blur-md flex items-center justify-center mb-3 shadow-[0_0_28px_rgba(56,189,248,0.25)]">
+                <Sparkles className="w-6 h-6 text-sky-300" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-100">ULTRON Siap Bos!</h3>
+              <p className="text-xs text-slate-300/80 mt-1.5 leading-relaxed">
+                Ngobrol santai atau kasih perintah PC langsung: <br />
+                <span className="text-sky-300">"Lagi pengen dengerin lagu nih"</span>,{' '}
+                <span className="text-sky-300">"Bukain Chrome"</span>, atau{' '}
+                <span className="text-emerald-300">"Telepon ChatGPT"</span>.
+              </p>
+            </div>
+          )}
+
+          {messages.map((msg) => (
             <div
-              className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                msg.role === 'user'
-                  ? 'bg-gradient-to-br from-sky-500 to-blue-600 text-white rounded-br-sm shadow-[0_4px_16px_rgba(14,165,233,0.28)]'
-                  : 'bg-white/[0.06] border border-white/10 text-slate-100 rounded-bl-sm'
-              }`}
+              key={msg.id}
+              className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
+              <div
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed backdrop-blur-md ${
+                  msg.role === 'user'
+                    ? 'bg-gradient-to-br from-sky-500/95 to-blue-600/95 text-white rounded-br-sm shadow-[0_4px_16px_rgba(14,165,233,0.3)]'
+                    : 'bg-slate-900/75 border border-white/12 text-slate-100 rounded-bl-sm shadow-[0_4px_16px_rgba(0,0,0,0.25)]'
+                }`}
+              >
               {msg.tools && msg.tools.length > 0 && (
                 <div className="mb-2 space-y-1">
                   {msg.tools.map((t, idx) => (
@@ -422,6 +443,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         )}
 
         <div ref={messagesEndRef} />
+        </div>
       </div>
 
       {/* Voice / Interim Status Bar */}

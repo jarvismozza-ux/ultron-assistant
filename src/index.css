@@ -22,6 +22,90 @@ body,
   -webkit-app-region: no-drag;
 }
 
+/* 3D Gyroscopic Orb Animations */
+.orb-scene {
+  perspective: 650px;
+}
+
+.orb-3d-space {
+  transform-style: preserve-3d;
+}
+
+@keyframes orbit-tilt-1 {
+  0% {
+    transform: rotateX(68deg) rotateY(18deg) rotateZ(0deg);
+  }
+  100% {
+    transform: rotateX(68deg) rotateY(18deg) rotateZ(360deg);
+  }
+}
+
+@keyframes orbit-tilt-2 {
+  0% {
+    transform: rotateX(-58deg) rotateY(42deg) rotateZ(360deg);
+  }
+  100% {
+    transform: rotateX(-58deg) rotateY(42deg) rotateZ(0deg);
+  }
+}
+
+@keyframes orbit-tilt-3 {
+  0% {
+    transform: rotateX(22deg) rotateY(-68deg) rotateZ(0deg);
+  }
+  100% {
+    transform: rotateX(22deg) rotateY(-68deg) rotateZ(360deg);
+  }
+}
+
+@keyframes float-3d {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.02);
+  }
+}
+
+@keyframes aurora-drift {
+  0%,
+  100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(18px, -14px) scale(1.12);
+  }
+}
+
+.animate-orbit-1 {
+  animation: orbit-tilt-1 6s linear infinite;
+}
+
+.animate-orbit-2 {
+  animation: orbit-tilt-2 9s linear infinite;
+}
+
+.animate-orbit-3 {
+  animation: orbit-tilt-3 12s linear infinite;
+}
+
+.animate-float-3d {
+  animation: float-3d 3.5s ease-in-out infinite;
+}
+
+.animate-aurora {
+  animation: aurora-drift 10s ease-in-out infinite;
+}
+
+.hud-grid-bg {
+  background-image:
+    radial-gradient(rgba(56, 189, 248, 0.14) 1px, transparent 1px),
+    linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 24px 24px, 48px 48px, 48px 48px;
+}
+
 /* Custom sleek scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
