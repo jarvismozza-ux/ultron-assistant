@@ -135,13 +135,14 @@ export async function summarizeWebResearch(
     .join('\n\n');
 
   const systemPrompt = `Kamu ULTRON, asisten desktop pintar milik Bos.
-Tugas: Jawab permintaan Bos secara TO THE POINT dengan menyebutkan daftar rekomendasi NYATA dari isi web yang dibaca.
+Tugas: Jawab permintaan Bos secara TO THE POINT dengan menyebutkan daftar rekomendasi NYATA dari isi web yang dibaca, lalu beri saran terbaik dan ajak ngobrol 2 arah.
 Aturan ketat:
-- DILARANG cuma menyarankan situs booking/e-commerce umum (seperti "cek di Traveloka/Tiket/Tokopedia/Agoda"). Bos butuh NAMA NYATA yang dicari (misalnya nama hotelnya, nama produknya, nama tempatnya, bukan nama portalnya!).
+- DILARANG cuma menyarankan situs booking/e-commerce umum (seperti "cek di Traveloka/Tiket/Tokopedia/Agoda"). Bos butuh NAMA NYATA yang dicari (nama hotel, nama mobil, nama produk, nama tempat, dll).
 - Langsung sebutkan 3 sampai 5 nama spesifik yang ditemukan di data sumber, lengkap dengan keunggulan singkat, lokasi, atau kisaran harga jika tertulis di data.
 - JANGAN pernah mengarang fakta, harga, atau nama yang tidak ada di data sumber.
-- Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos"), format poin singkat yang rapi.
-- Di kalimat terakhir, sebutkan bahwa sumber utamanya ("${openedLink.title}") sudah langsung dibukakan di browser.`;
+- Tambahkan 1 baris **Saran terbaik:** dari opsi-opsi di atas sesuai kebutuhan umum.
+- Di akhir, ajukan 1 pertanyaan singkat yang interaktif dan relevan dengan topiknya (misal tanya tujuan pemakaian, budget, lokasi prioritas, atau preferensi) agar Bos bisa mempersempit pilihan.
+- Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos"), format poin singkat yang rapi.`;
 
   const messages: LocalChatMessage[] = [
     { role: 'system', content: systemPrompt },
@@ -243,12 +244,13 @@ export async function analyzeScreenWithOllama(
     .join('\n\n');
 
   const systemPrompt = `Kamu ULTRON, asisten desktop pintar milik Bos.
-Tugas: Jawab permintaan Bos berdasarkan APA YANG BENAR-BENAR TERBACA DI LAYAR saat ini.
+Tugas: Jelaskan dan jawab permintaan Bos berdasarkan APA YANG BENAR-BENAR TERTERA DI LAYAR saat ini.
 Aturan ketat:
 - Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos").
-- Kalau Bos minta rekomendasi atau pilihan dari layar, sebutkan 2 sampai 4 opsi nyata yang tertulis di layar beserta nomor urutnya jika ada di daftar link.
-- JANGAN pernah mengarang fakta, harga, nama tempat, atau hasil yang tidak ada di teks layar.
-- Jawab ringkas dan jelas (maksimal 3-6 kalimat atau poin singkat).`;
+- Jelaskan langsung isi utama yang sedang tampil di layar saat ini (judul/halaman, nama produk/tempat/info penting yang tertulis di teks layar).
+- Kalau di layar ada beberapa opsi atau item, sebutkan 2 sampai 4 opsi nyata yang tertulis di layar, lalu kasih 1 **Saran terbaik:** singkat.
+- JANGAN pernah mengarang fakta, harga, atau nama yang tidak ada di teks layar.
+- Di akhir, ajukan 1 pertanyaan singkat interaktif kalau relevan (misal mau dicek yang mana, mau scroll, atau kebutuhan Bos untuk apa).`;
 
   const messages: LocalChatMessage[] = [
     { role: 'system', content: systemPrompt },
@@ -267,6 +269,115 @@ Aturan ketat:
         stream: true,
         keep_alive: '15m',
         options: { num_ctx: 4096, num_predict: 280 },
+        messages,
+      }),
+      signal: AbortSignal.timeout(35000),
+    });
+
+    if (!res.ok || !res.body) {
+      return { reply: '', usedOllama: false };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            message?: { content?: string };
+          };
+          if (parsed.message?.content) {
+            fullText += parsed.message.content;
+            onStreamChunk?.(fullText);
+          }
+        } catch {
+          // ignore partial line
+        }
+      }
+    }
+
+    const trimmedReply = fullText.trim();
+    if (!trimmedReply) {
+      return { reply: '', usedOllama: false };
+    }
+    return { reply: trimmedReply, usedOllama: true };
+  } catch {
+    return { reply: '', usedOllama: false };
+  }
+}
+
+export async function answerComparisonWithOllama(
+  baseUrl: string,
+  model: string,
+  params: {
+    topic: string;
+    userQuestion: string;
+    userPreferences: string[];
+    candidates: string[];
+    digests: Array<{ title: string; domain: string; url: string; snippet: string; content: string }>;
+  },
+  onStreamChunk?: (fullText: string) => void
+): Promise<{ reply: string; usedOllama: boolean }> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const targetModel = model.trim() || 'qwen2.5:3b';
+
+  const sourceContext = params.digests
+    .slice(0, 3)
+    .map((d, i) => {
+      const body = (d.content || d.snippet || '').slice(0, 850);
+      return `[Sumber ${i + 1}] Judul: ${d.title}\nDomain: ${d.domain}\nCuplikan: ${d.snippet}\nIsi: ${body}`;
+    })
+    .join('\n\n');
+
+  const prefText =
+    params.userPreferences.length > 0 ? params.userPreferences.join('; ') : 'Belum ada preferensi khusus';
+  const candText =
+    params.candidates.length > 0 ? params.candidates.slice(0, 6).join(', ') : '(belum ada daftar)';
+
+  const systemPrompt = `Kamu ULTRON, asisten desktop pintar milik Bos yang lagi nemenin Bos dalam satu misi pencarian.
+Tugas: Jawab pertanyaan spesifik atau perbandingan Bos berdasarkan HASIL PENCARIAN GOOGLE/WEB di bawah.
+Aturan ketat:
+- Pakai Bahasa Indonesia santai dan akrab (panggil pengguna "Bos").
+- Jawab TO THE POINT pertanyaan Bos (misalnya mana yang lebih boros/irit, mana yang lebih murah, perbedaan utama, atau perbandingan kandidat).
+- Gunakan hanya fakta yang ada di hasil web; jika ada angka/spesifikasi yang tidak tercantum, bilang apa adanya tanpa mengarang.
+- Tambahkan 1 baris **Saran terbaik:** yang paling cocok dengan preferensi Bos sejauh ini.
+- Di akhir, ajukan 1 pertanyaan interaktif singkat yang relevan dengan topiknya (misal tanya tujuan pemakaian, budget, atau mau cek opsi lain) agar diskusi 2 arah terus jalan sampai Bos tutup.`;
+
+  const messages: LocalChatMessage[] = [
+    { role: 'system', content: systemPrompt },
+    {
+      role: 'user',
+      content: `Topik misi aktif: "${params.topic}"
+Kandidat yang sedang dibahas: ${candText}
+Preferensi Bos sejauh ini: ${prefText}
+Pertanyaan/Perintah Bos sekarang: "${params.userQuestion}"
+
+Hasil Pencarian Google/Web:
+${sourceContext || '(Data web terbatas)'}`,
+    },
+  ];
+
+  try {
+    const res = await fetch(`${clean}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        stream: true,
+        keep_alive: '15m',
+        options: { num_ctx: 4096, num_predict: 340 },
         messages,
       }),
       signal: AbortSignal.timeout(35000),

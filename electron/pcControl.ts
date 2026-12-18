@@ -670,6 +670,14 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
     .map((x) => x.item);
 }
 
+export function filterNonGenericLinks(links: WebLinkItem[]): WebLinkItem[] {
+  const nonGeneric = links.filter((l) => {
+    const u = `${l.url} ${l.domain || ''}`.toLowerCase();
+    return !GENERIC_AGGREGATOR_DOMAINS.some((d) => u.includes(d));
+  });
+  return nonGeneric.length > 0 ? nonGeneric : links;
+}
+
 export async function fetchPageContent(link: WebLinkItem): Promise<WebPageDigest> {
   const domain = link.domain || extractDomain(link.url);
   let title = link.title;
@@ -1665,6 +1673,97 @@ Write-Output "SCROLLED"
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal scroll layar: ${msg}` };
+  }
+}
+
+export async function browserNavigate(
+  action: 'back' | 'forward' | 'refresh' = 'back'
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Navigasi browser hanya berjalan di Windows.' };
+  }
+  try {
+    const skipPid = process.pid;
+    const keys = action === 'forward' ? '%{RIGHT}' : action === 'refresh' ? '{F5}' : '%{LEFT}';
+    const psScript = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class NavHelper {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+  public static IntPtr FindTopWindow(int skipPid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") return true;
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title) || title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      if ((r.Right - r.Left) < 260 || (r.Bottom - r.Top) < 180) return true;
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+[NavHelper]::SetProcessDPIAware() | Out-Null
+$hwnd = [NavHelper]::FindTopWindow(${skipPid})
+if ($hwnd -eq [IntPtr]::Zero) {
+  Write-Output "NO_WINDOW"
+  exit 0
+}
+[NavHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 140
+[System.Windows.Forms.SendKeys]::SendWait('${keys}')
+Write-Output "NAV_OK"
+`;
+    const out = (await runPowerShellRaw(psScript, 8000)).trim();
+    if (out.includes('NO_WINDOW')) {
+      return { success: false, output: 'Tidak ada jendela browser/aplikasi aktif untuk kembali Bos.' };
+    }
+    const label =
+      action === 'forward'
+        ? 'maju ke halaman berikutnya'
+        : action === 'refresh'
+          ? 'me-refresh halaman'
+          : 'kembali ke halaman sebelumnya';
+    return { success: true, output: `Siap Bos, sudah ku-${label}!` };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal navigasi halaman: ${msg}` };
   }
 }
 

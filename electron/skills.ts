@@ -2,9 +2,11 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import {
+  browserNavigate,
   clickScreenPoint,
   extractScreenWebLinks,
   fetchPageContent,
+  filterNonGenericLinks,
   getClipboardText,
   getSystemStats,
   inferTopicFromScreen,
@@ -35,6 +37,7 @@ import {
 } from './chatgptEmbed';
 import {
   analyzeScreenWithOllama,
+  answerComparisonWithOllama,
   LocalChatMessage,
   streamLocalChat,
   summarizeWebResearch,
@@ -72,6 +75,15 @@ let lastFoundFiles: string[] = [];
 let lastWebResults: WebLinkItem[] = [];
 let lastWebQuery = '';
 let lastScreenSnapshot: ScreenSnapshot | null = null;
+
+interface ActiveGoalState {
+  active: boolean;
+  topic: string;
+  userPreferences: string[];
+  candidates: string[];
+  inspectedHistory: string[];
+}
+let activeGoal: ActiveGoalState | null = null;
 const NOTES_FILE = path.join(os.homedir(), '.ultron-notes.json');
 
 const TYPO_DICTIONARY = [
@@ -260,6 +272,117 @@ async function openOrClickLink(link: WebLinkItem): Promise<ToolResult> {
   return openUrl(link.url);
 }
 
+function extractCandidatesFromText(text: string): string[] {
+  const found: string[] = [];
+  const lines = text.split('\n');
+  for (const line of lines) {
+    const m = line.match(/^\s*(?:[-•*]|\d+[.)])\s*(?:\*\*)?([^:*\n—–(-]{3,55})/);
+    if (m && m[1]) {
+      const cand = m[1].trim().replace(/\s+/g, ' ');
+      if (
+        cand &&
+        !/^(saran terbaik|catatan|kesimpulan|sumber|info)/i.test(cand) &&
+        !found.some((f) => f.toLowerCase() === cand.toLowerCase())
+      ) {
+        found.push(cand);
+      }
+    }
+  }
+  return found.slice(0, 8);
+}
+
+function upsertActiveGoal(topic: string, candidates: string[], preference?: string): void {
+  const cleanTopic = topic.trim();
+  if (!cleanTopic) return;
+  if (!activeGoal || !activeGoal.active || activeGoal.topic.toLowerCase() !== cleanTopic.toLowerCase()) {
+    activeGoal = {
+      active: true,
+      topic: cleanTopic,
+      userPreferences: preference ? [preference] : [],
+      candidates,
+      inspectedHistory: [],
+    };
+  } else {
+    if (preference && !activeGoal.userPreferences.includes(preference)) {
+      activeGoal.userPreferences.push(preference);
+    }
+    if (candidates.length > 0) {
+      activeGoal.candidates = candidates;
+    }
+  }
+}
+
+async function executeGoalComparisonOrQuestion(
+  userQuestion: string,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  const topic = activeGoal?.topic || lastWebQuery || '';
+  const candidates = activeGoal?.candidates || [];
+  const prefs = activeGoal?.userPreferences || [];
+
+  const isBareCompare = /^(?:coba\s+|tolong\s+)?(?:bandingkan|bandingin|compare)\s*(?:dong|aja|dulu|ya)?$/i.test(
+    userQuestion.trim()
+  );
+  const candPair =
+    candidates.length >= 2
+      ? `${candidates[0]} vs ${candidates[1]}`
+      : candidates.length === 1
+        ? candidates[0]
+        : '';
+
+  const searchQ = isBareCompare && candPair
+    ? `${candPair} ${topic} perbandingan`
+    : `${userQuestion} ${candPair && !userQuestion.toLowerCase().includes(candidates[0].toLowerCase()) ? '' : ''}${topic}`.trim();
+
+  ctx?.onStreamChunk?.(`🔍 Lagi nyari perbandingan/info di Google buat "${searchQ}"...`);
+  const rawResults = await searchWebSmart(searchQ, 6);
+  const curated = filterNonGenericLinks(rawResults);
+  const targets = rankRecommendedLinks(searchQ, curated).slice(0, 3);
+
+  if (targets.length === 0) {
+    await searchWeb(searchQ, 'google');
+    return {
+      success: true,
+      output: `Udah aku bukain pencarian Google buat "${searchQ}" di browser ya Bos! Mau cek hasil yang mana?`,
+    };
+  }
+
+  const digests = await Promise.all(targets.map((t) => fetchPageContent(t)));
+  lastWebResults = targets.map((t, i) => ({ ...t, recommended: i === 0 }));
+
+  if (ctx?.enableLocalAiChat) {
+    const aiRes = await answerComparisonWithOllama(
+      ctx.ollamaUrl || 'http://127.0.0.1:11434',
+      ctx.ollamaModel || 'qwen2.5:3b',
+      {
+        topic: topic || searchQ,
+        userQuestion,
+        userPreferences: prefs,
+        candidates,
+        digests,
+      },
+      ctx.onStreamChunk
+    );
+    if (aiRes.usedOllama && aiRes.reply) {
+      return {
+        success: true,
+        output: aiRes.reply,
+        links: lastWebResults,
+      };
+    }
+  }
+
+  const summaryBullets = digests
+    .slice(0, 2)
+    .map((d) => `• **${d.title}** (${d.domain}): ${trimSentence(d.content || d.snippet, 160)}`)
+    .join('\n');
+  return {
+    success: true,
+    output: `Ini hasil pencarian Google untuk **"${searchQ}"** Bos:\n${summaryBullets}\n\nKalau mau lihat lebih detail, klik kartunya di bawah ya! Menurutmu prioritas utamanya lebih ke harga, kualitas, atau fitur apa?`,
+    links: lastWebResults,
+  };
+}
+
 async function executeWebResearch(
   query: string,
   existingResults: WebLinkItem[],
@@ -291,7 +414,8 @@ async function executeWebResearch(
   if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
     targets = [results[specificIdx - 1]];
   } else {
-    ranked = rankRecommendedLinks(query, results);
+    const curatedPool = filterNonGenericLinks(results);
+    ranked = rankRecommendedLinks(query, curatedPool);
     targets = ranked.slice(0, 3);
   }
 
@@ -314,6 +438,7 @@ async function executeWebResearch(
       best,
       ...ranked
         .filter((r) => r.url !== best.url)
+        .slice(0, 3)
         .map((r) => ({ ...r, recommended: false })),
     ];
   }
@@ -333,6 +458,8 @@ async function executeWebResearch(
       ctx.onStreamChunk
     );
     if (aiRes.usedOllama && aiRes.reply) {
+      const cands = extractCandidatesFromText(aiRes.reply);
+      upsertActiveGoal(query, cands);
       return {
         success: true,
         output: aiRes.reply,
@@ -562,10 +689,16 @@ async function executeReadScreen(
   };
 }
 
-async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
+async function executeClickOnScreen(
+  targetLabel: string,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
   const liveSnap = await readActiveScreen();
   const snap = liveSnap.success ? liveSnap : lastScreenSnapshot;
   if (!snap || !snap.success) {
+    if (activeGoal?.active) {
+      return executeGoalComparisonOrQuestion(`cek detail ${targetLabel}`, ctx);
+    }
     return {
       success: false,
       output: liveSnap.error || 'Tidak ada layar aplikasi yang terbaca untuk diklik Bos.',
@@ -599,10 +732,20 @@ async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
   }
 
   if (!bestEl || bestScore === 0) {
+    if (activeGoal?.active) {
+      if (!activeGoal.inspectedHistory.includes(targetLabel)) {
+        activeGoal.inspectedHistory.push(targetLabel);
+      }
+      return executeGoalComparisonOrQuestion(`cek detail ${targetLabel}`, ctx);
+    }
     return {
       success: false,
       output: `Elemen "${targetLabel}" gak kelihatan di layar ${snap.processName || 'aktif'} saat ini Bos.`,
     };
+  }
+
+  if (activeGoal?.active && !activeGoal.inspectedHistory.includes(bestEl.name)) {
+    activeGoal.inspectedHistory.push(bestEl.name);
   }
 
   if (bestEl.x > 0 && bestEl.y > 0) {
@@ -610,7 +753,7 @@ async function executeClickOnScreen(targetLabel: string): Promise<ToolResult> {
     if (clickRes.success) {
       return {
         success: true,
-        output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}.`,
+        output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}. Mau aku bacain detailnya, bandingin, atau balik ke sebelumnya?`,
       };
     }
   }
@@ -675,6 +818,29 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       args: {},
       run: async () => ({ success: true, output: 'cancelled' }),
       formatReply: () => pick(['Oke Bos, dibatalin!', 'Siap, gak jadi ya Bos.']),
+    };
+  }
+
+  // Close active focused mission when user explicitly wraps up
+  if (
+    activeGoal?.active &&
+    /\b(oke\s+cukup|cukup\s+dulu|cukup\s+aja|cukup\s+makasih|cukup\s+terima\s*kasih|terima\s*kasih|makasih|thanks|selesai|udah\s+cukup|sudah\s+cukup|beres|tutup\s+topik)\b/i.test(
+      lower
+    ) &&
+    !/\b(cari|cariin|carikan|buka|bukain|klik|scroll|banding|bandingin|bandingkan|cek|cekin)\b/i.test(
+      lower
+    )
+  ) {
+    const closedTopic = activeGoal.topic;
+    activeGoal = null;
+    pendingSlot = null;
+    return {
+      skillId: 'close_goal',
+      toolName: 'chat_reply',
+      args: { closedTopic },
+      run: async () => ({ success: true, output: 'goal_closed' }),
+      formatReply: () =>
+        `Siap Bos! Fokus untuk "${closedTopic}" sudah aku tutup ya. Terima kasih kembali, panggil aja lagi kalau butuh apa-apa!`,
     };
   }
 
@@ -960,6 +1126,52 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
+  // 7a-0. Browser Back / Forward / Refresh ("back", "eh coba balik ke yang sebelumnya", "kembali")
+  const wantsBack =
+    /^(?:eh\s+|coba\s+|tolong\s+)?(?:back|kembali|balik|mundur)(?:\s+ke\s+(?:yang\s+)?sebelumnya|\s+dulu|\s+aja)?$/i.test(
+      lower
+    ) ||
+    /\b(balik\s+ke\s+(?:halaman\s+|yang\s+)?sebelumnya|kembali\s+ke\s+(?:halaman\s+|yang\s+)?sebelumnya|halaman\s+sebelumnya)\b/i.test(
+      lower
+    );
+  if (wantsBack) {
+    return {
+      skillId: 'browser_back',
+      toolName: 'browser_navigate',
+      args: { action: 'back' },
+      nextPendingSlot: null,
+      run: async () => browserNavigate('back'),
+      formatReply: (res) => {
+        if (!res.success) return res.output;
+        if (activeGoal?.active) {
+          const candHint =
+            activeGoal.candidates.length > 0
+              ? ` Masih fokus di "${activeGoal.topic}" ya—mau cek opsi lain (${activeGoal.candidates.slice(0, 3).join(', ')}) atau bandingin?`
+              : ` Masih fokus di "${activeGoal.topic}" ya Bos—mau lanjut cari atau cek yang mana?`;
+          return `${res.output}${candHint}`;
+        }
+        return res.output;
+      },
+    };
+  }
+
+  // 7a-0b. Comparison or Specific Question ("coba bandingkan", "lebih boros mana sih mobil A dan B")
+  const wantsCompareOrSpecificQ =
+    /\b(banding|bandingin|bandingkan|perbandingan|komparasi|compare|\bvs\b)\b/i.test(lower) ||
+    /\b(lebih\s+(?:boros|irit|hemat|bagus|baik|murah|mahal|awet|kencang|kenceng|nyaman|luas|cepat|cepet|rekomen|worth)\s+mana|bagusan\s+mana|murahan\s+mana|iritan\s+mana|borosan\s+mana|bedanya\s+apa|apa\s+bedanya)\b/i.test(
+      lower
+    );
+  if (wantsCompareOrSpecificQ) {
+    return {
+      skillId: 'goal_compare_or_question',
+      toolName: 'web_research',
+      args: { query: raw, topic: activeGoal?.topic || lastWebQuery },
+      nextPendingSlot: 'pick_web',
+      run: async (ctx) => executeGoalComparisonOrQuestion(raw, ctx),
+      formatReply: (res) => res.output,
+    };
+  }
+
   // 7a-1. Scroll active non-ULTRON window ("scroll pelan2", "scroll ke atas", "gulir ke bawah")
   const wantsScroll =
     /\b(scroll|gulir|geser)\b/i.test(lower) ||
@@ -985,16 +1197,23 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka", "coba cek yang ini, yang hotel A")
+  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka", "coba cek yang ini, yang hotel A", "coba cek mobil A")
   const clickMatch = lower.match(/^(?:tolong\s+|coba\s+)?(?:klik|pencet|tekan|click)\s+(.+)/i);
   const naturalPickMatch = lower.match(
     /^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|bukakan|pilih|lihat|liat)\s+(?:yang\s+ini\s*,?\s*)?(?:yang|yg)\s+(.+)/i
   );
+  const goalCheckMatch = activeGoal?.active
+    ? lower.match(/^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|pilih|lihat|liat)\s+(.+)/i)
+    : null;
   const pickedNumForWeb = parsePickedIndex(lower);
   const isPickedNumberWithWeb =
     pickedNumForWeb > 0 && lastWebResults.length > 0 && /\b(nomor|no|pilihan|hasil)\b|\b\d+\b/.test(lower);
-  const isScreenOrFileMeta = /\b(layar|screen|halaman|tab|file|dokumen|rekomen|rekomendasi)\b/i.test(lower);
-  const rawClickTarget = clickMatch?.[1] || (!isScreenOrFileMeta ? naturalPickMatch?.[1] : undefined);
+  const isScreenOrFileMeta = /\b(layar|screen|halaman|tab|file|dokumen|rekomen|rekomendasi|laptop|cpu|ram|baterai|spek|spesifikasi)\b/i.test(
+    lower
+  );
+  const rawClickTarget =
+    clickMatch?.[1] ||
+    (!isScreenOrFileMeta ? naturalPickMatch?.[1] || goalCheckMatch?.[1] : undefined);
   if (rawClickTarget && !isPickedNumberWithWeb) {
     const targetLabel = cleanFiller(
       rawClickTarget.replace(
@@ -1008,7 +1227,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         toolName: 'click_on_screen',
         args: { target: targetLabel },
         nextPendingSlot: null,
-        run: async () => executeClickOnScreen(targetLabel),
+        run: async (ctx) => executeClickOnScreen(targetLabel, ctx),
         formatReply: (res) => res.output,
       };
     }
@@ -1760,6 +1979,43 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
           'Aku ULTRON, asisten desktop pribadi kamu Bos. Cepat, sigap, dan tanpa ribet!',
           'Kenalin, ULTRON! Tugas aku bikin hidup kamu di PC jauh lebih praktis.',
         ]),
+    };
+  }
+
+  // 11. Active Focused Mission Follow-up (stay locked on activeGoal until closed)
+  if (activeGoal?.active) {
+    const goalTopic = activeGoal.topic;
+    const isQuestionFollowup =
+      raw.includes('?') ||
+      /\b(apa|kenapa|gimana|bagaimana|berapa|mana|apakah|lebih|boros|irit|hemat|awet|murah|mahal|bagus|minus|kelebihan|kekurangan)\b/i.test(
+        lower
+      );
+    if (isQuestionFollowup) {
+      return {
+        skillId: 'goal_followup_question',
+        toolName: 'web_research',
+        args: { query: raw, topic: goalTopic },
+        nextPendingSlot: 'pick_web',
+        run: async (ctx) => executeGoalComparisonOrQuestion(raw, ctx),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    const wantsOther = /\b(lain|lainnya|alternatif|beda|selain\s+itu|ganti)\b/i.test(lower);
+    const refinedQuery = wantsOther ? `${goalTopic} alternatif lain` : `${goalTopic} ${raw}`;
+    if (!wantsOther) {
+      upsertActiveGoal(goalTopic, activeGoal.candidates, raw);
+    }
+    return {
+      skillId: 'goal_followup_refine',
+      toolName: 'web_research',
+      args: { query: refinedQuery, topic: goalTopic },
+      nextPendingSlot: 'pick_web',
+      run: async (ctx) => {
+        await searchWeb(refinedQuery, 'google');
+        return executeWebResearch(refinedQuery, [], null, ctx);
+      },
+      formatReply: (res) => res.output,
     };
   }
 
