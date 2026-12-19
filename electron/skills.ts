@@ -13,6 +13,7 @@ import {
   getClipboardText,
   getSystemStats,
   inferTopicFromScreen,
+  isAdOrSponsoredElement,
   isDefinitionOrNoiseLink,
   isGenericPortalLink,
   lockWorkstation,
@@ -888,6 +889,7 @@ async function executeClickOnScreen(
   lastScreenSnapshot = snap;
 
   const queryLow = targetLabel.toLowerCase();
+  const explicitlyTargetsAd = /\b(iklan|ad|ads|sponsor|skip|lewati|tutup)\b/i.test(queryLow);
   const tokens = queryLow
     .split(/\s+/)
     .map((t) => t.replace(/[^a-z0-9]/g, ''))
@@ -897,6 +899,7 @@ async function executeClickOnScreen(
   let bestScore = 0;
 
   for (const el of snap.elements || []) {
+    if (!explicitlyTargetsAd && isAdOrSponsoredElement(el)) continue;
     const elLow = (el.name || '').toLowerCase();
     if (!elLow) continue;
     let score = 0;
@@ -2962,7 +2965,10 @@ async function executeAutonomousScreenAgent(
       lastScreenSnapshot = snap;
     }
 
-    const elements = (snap.elements || []).slice(0, 45);
+    const goalTargetsAd = /\b(iklan|ad|ads|skip|lewati|tutup)\b/i.test(goal);
+    const elements = (snap.elements || [])
+      .filter((el) => goalTargetsAd || !isAdOrSponsoredElement(el))
+      .slice(0, 45);
     const elementsText = elements
       .map(
         (el, i) =>

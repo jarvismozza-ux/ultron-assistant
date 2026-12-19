@@ -39,6 +39,7 @@ export interface ScreenElementItem {
   w?: number;
   h?: number;
   value?: string;
+  isAd?: boolean;
 }
 
 export interface ScreenSnapshot {
@@ -305,20 +306,73 @@ function cleanResultUrl(rawHref: string): string | null {
 
     if (!/^https?:\/\//i.test(href)) return null;
     const low = href.toLowerCase();
-    if (
-      low.includes('duckduckgo.com/') ||
-      low.includes('bing.com/ck/') ||
-      low.includes('bing.com/aclick') ||
-      low.includes('google.com/aclk') ||
-      low.includes('doubleclick.net') ||
-      low.includes('adservice.google')
-    ) {
+    if (low.includes('duckduckgo.com/') || low.includes('bing.com/ck/') || isAdUrl(low)) {
       return null;
     }
     return href;
   } catch {
     return null;
   }
+}
+
+export function isAdUrl(rawUrl: string): boolean {
+  const low = (rawUrl || '').toLowerCase();
+  if (!low) return false;
+  return (
+    low.includes('google.com/aclk') ||
+    low.includes('googleadservices.com') ||
+    low.includes('googlesyndication.com') ||
+    low.includes('doubleclick.net') ||
+    low.includes('adservice.google') ||
+    low.includes('bing.com/aclick') ||
+    low.includes('ads.yahoo.com') ||
+    low.includes('taboola.com') ||
+    low.includes('outbrain.com') ||
+    low.includes('mgid.com') ||
+    low.includes('criteo.com') ||
+    low.includes('adnxs.com') ||
+    low.includes('amazon-adsystem.com') ||
+    low.includes('revcontent.com') ||
+    low.includes('pubmatic.com') ||
+    low.includes('rubiconproject.com') ||
+    low.includes('openx.net') ||
+    low.includes('media.net') ||
+    low.includes('adform.net') ||
+    low.includes('adsrvr.org') ||
+    low.includes('propellerads') ||
+    low.includes('adsterra') ||
+    low.includes('yandex.ru/clck') ||
+    low.includes('/pagead/') ||
+    low.includes('/ads/click') ||
+    low.includes('adclick') ||
+    low.includes('clickserve') ||
+    low.includes('utm_medium=cpc') ||
+    low.includes('utm_medium=paid') ||
+    low.includes('gclid=') ||
+    low.includes('msclkid=')
+  );
+}
+
+export function isAdOrSponsoredElement(el: ScreenElementItem): boolean {
+  if (el.isAd) return true;
+  if (el.url && isAdUrl(el.url)) return true;
+  const name = (el.name || '').trim();
+  if (!name) return false;
+  if (
+    /^(?:sponsored|bersponsor|iklan|ad\s*[·:|•-]|\[ad\]|\(ad\)|advertisement|promoted|dipromosikan|tautan bersponsor|hasil bersponsor|sponsored result|adchoices|pilihan iklan|mengapa iklan ini|why this ad)\b/i.test(
+      name
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:bersponsor|sponsored|advertisement|adchoices|mengapa iklan ini|why this ad|google ads|tautan bersponsor|hasil bersponsor)\b/i.test(
+      name
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isBotOrCaptchaWall(text: string): boolean {
@@ -903,6 +957,9 @@ export function rankRecommendedLinks(
         score += 6;
       }
 
+      if (isAdUrl(urlLow) || /\b(sponsored|bersponsor|advertisement|dipromosikan|tautan bersponsor)\b/i.test(titleLow)) {
+        score -= 60;
+      }
       if (isDefinitionOrNoiseLink(item, query, mode)) {
         score -= 18;
       }
@@ -1529,6 +1586,28 @@ try {
         $v = ($vp.Current.Value + "").Trim()
         if ($v -match '^https?://') { $href = $v }
       }
+      $isAd = $false
+      if ($href -match 'google\.com/aclk|googleadservices\.com|doubleclick\.net|googlesyndication\.com|bing\.com/aclick|taboola\.com|outbrain\.com|/pagead/|utm_medium=(cpc|paid)|gclid=|msclkid=') {
+        $isAd = $true
+      } elseif ($nm -match '^(Sponsored|Bersponsor|Iklan|Ad\s*[·:|•-]|Advertisement|Promoted|Dipromosikan|AdChoices|Pilihan Iklan|Mengapa iklan ini|Why this ad)\b') {
+        $isAd = $true
+      } else {
+        try {
+          $cur = $lnk
+          for ($lvl = 0; $lvl -lt 4; $lvl++) {
+            $cur = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cur)
+            if ($null -eq $cur) { break }
+            $pAid = ($cur.Current.AutomationId + "").ToLower()
+            $pNm = ($cur.Current.Name + "").ToLower()
+            if ($pAid -match '^(tads|tadsb|bottomads|rhs_ads|tvcap|aw0)$' -or
+                $pAid -match 'google_ads|ad_unit|sponsored|taboola|outbrain|ad-slot|ad_container' -or
+                $pNm -match '^(ads|iklan|sponsored|bersponsor|tautan bersponsor)$') {
+              $isAd = $true
+              break
+            }
+          }
+        } catch {}
+      }
       $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
       $elMap["name"] = [string]$nm
       $elMap["type"] = "link"
@@ -1537,6 +1616,7 @@ try {
       $elMap["y"] = $cy
       $elMap["w"] = [int]$br.Width
       $elMap["h"] = [int]$br.Height
+      $elMap["isAd"] = $isAd
       $elements.Add($elMap)
       $keptLinks++
     } catch {}
@@ -2690,6 +2770,7 @@ export function extractScreenWebLinks(snapshot: ScreenSnapshot): WebLinkItem[] {
 
   for (const el of snapshot.elements || []) {
     if (el.type !== 'link') continue;
+    if (isAdOrSponsoredElement(el)) continue;
     const title = (el.name || '').trim();
     if (!title || SCREEN_NAV_NOISE_REGEX.test(title)) continue;
 
@@ -2702,7 +2783,8 @@ export function extractScreenWebLinks(snapshot: ScreenSnapshot): WebLinkItem[] {
       lowUrl.includes('support.google.com') ||
       lowUrl.includes('policies.google.com') ||
       lowUrl.includes('bing.com/search') ||
-      lowUrl.includes('bing.com/ck')
+      lowUrl.includes('bing.com/ck') ||
+      isAdUrl(lowUrl)
     ) {
       continue;
     }

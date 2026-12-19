@@ -818,6 +818,7 @@ Tool yang tersedia:
 
 Aturan:
 - Selalu pilih [id] yang benar-benar ada di daftar elemen layar.
+- DILARANG KERAS mengklik iklan, link "Sponsored", "Bersponsor", "Iklan", "Promoted", "AdChoices", atau banner promosi (kecuali Bos memang menyuruh tutup/lewati iklan). Selalu pilih hasil organik/asli.
 - Jangan mengulang aksi yang sama persis jika layar tidak berubah; coba scroll atau cara lain.
 - Jawab HANYA JSON valid.`;
 
