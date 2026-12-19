@@ -88,9 +88,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   };
 
   return (
-    <div className="w-full h-full rounded-2xl bg-[#090d16]/92 backdrop-blur-2xl border border-white/12 shadow-[0_20px_60px_rgba(0,0,0,0.65),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden text-slate-100">
+    <div className="w-full h-full rounded-2xl bg-[#0b101b] border border-white/15 shadow-[0_20px_60px_rgba(0,0,0,0.75),0_0_30px_rgba(56,189,248,0.12)] flex flex-col overflow-hidden text-slate-100">
       {/* Header (Draggable) */}
-      <div className="drag-region px-4 py-3 bg-gradient-to-r from-slate-900/95 via-[#0d1526]/95 to-slate-950/95 border-b border-white/10 flex items-center justify-between">
+      <div className="drag-region px-4 py-3 bg-gradient-to-r from-slate-900 via-[#0d1526] to-slate-950 border-b border-white/10 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <div className="relative w-7 h-7 rounded-full bg-slate-900 border border-sky-400/50 flex items-center justify-center shadow-[0_0_12px_rgba(56,189,248,0.25)]">
             <div
@@ -336,9 +336,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       )}
 
       {/* Chat Messages Area with Animated Sci-Fi HUD Background */}
-      <div className="relative flex-1 overflow-hidden">
+      <div className="relative flex-1 overflow-hidden bg-[#0b101b]">
         {/* Background Layer 1: Micro-grid & dot matrix */}
-        <div className="absolute inset-0 hud-grid-bg opacity-80 pointer-events-none" />
+        <div className="absolute inset-0 hud-grid-bg opacity-50 pointer-events-none" />
 
         {/* Background Layer 2: Drifting ambient aurora glows */}
         <div className="absolute -top-12 -left-10 w-56 h-56 rounded-full bg-sky-500/15 blur-3xl animate-aurora pointer-events-none" />
@@ -379,10 +379,10 @@ export const HudPanel: React.FC<HudPanelProps> = ({
               className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed backdrop-blur-md ${
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                   msg.role === 'user'
-                    ? 'bg-gradient-to-br from-sky-500/95 to-blue-600/95 text-white rounded-br-sm shadow-[0_4px_16px_rgba(14,165,233,0.3)]'
-                    : 'bg-slate-900/75 border border-white/12 text-slate-100 rounded-bl-sm shadow-[0_4px_16px_rgba(0,0,0,0.25)]'
+                    ? 'bg-gradient-to-br from-sky-500 to-blue-600 text-white rounded-br-sm shadow-[0_4px_16px_rgba(14,165,233,0.3)]'
+                    : 'bg-slate-900 border border-white/15 text-slate-100 rounded-bl-sm shadow-[0_4px_16px_rgba(0,0,0,0.25)]'
                 }`}
               >
               {msg.tools && msg.tools.length > 0 && (
@@ -472,7 +472,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 <span>Menjalankan {t.name}...</span>
               </div>
             ))}
-            <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-white/[0.06] border border-white/10 text-xs text-slate-100">
+            <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-slate-900 border border-white/15 text-xs text-slate-100">
               {streamingText ? (
                 <div className="whitespace-pre-wrap break-words">{streamingText}</div>
               ) : (
@@ -510,7 +510,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
       {/* Input Bar */}
       <form
         onSubmit={handleSubmit}
-        className="p-2.5 bg-slate-900/80 border-t border-white/10 flex items-center gap-1.5"
+        className="p-2.5 bg-slate-900 border-t border-white/10 flex items-center gap-1.5"
       >
         <button
           type="button"
