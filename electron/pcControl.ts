@@ -434,7 +434,7 @@ async function fetchDuckDuckGoResults(query: string, limit = 5): Promise<WebLink
 async function fetchBingResults(query: string, limit = 5): Promise<WebLinkItem[]> {
   try {
     const res = await fetch(
-      `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=id&cc=ID`,
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=id-ID&setlang=id&cc=ID`,
       {
         headers: {
           'User-Agent': BROWSER_UA,
@@ -488,7 +488,7 @@ async function fetchResultsViaHiddenWindow(query: string, limit = 5): Promise<We
         contextIsolation: true,
       },
     });
-    const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=id&cc=ID`;
+    const url = `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=id-ID&setlang=id&cc=ID`;
     await Promise.race([
       win.loadURL(url, { userAgent: BROWSER_UA }),
       new Promise<void>((resolve) => setTimeout(resolve, 7500)),
@@ -545,12 +545,44 @@ async function fetchResultsViaHiddenWindow(query: string, limit = 5): Promise<We
   }
 }
 
+const FOREIGN_CJK_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+const FOREIGN_SPAM_DOMAINS = [
+  'baidu.com',
+  'zhihu.com',
+  'csdn.net',
+  'sina.com',
+  'sohu.com',
+  '163.com',
+  'qq.com',
+  'jianshu.com',
+  'cnblogs.com',
+  'bilibili.com',
+  'sogou.com',
+  '360.cn',
+];
+
+export function isForeignCjkSpam(
+  url: string,
+  title: string,
+  snippet: string,
+  query = ''
+): boolean {
+  if (FOREIGN_CJK_RE.test(query)) return false;
+  const uLow = (url || '').toLowerCase();
+  if (FOREIGN_SPAM_DOMAINS.some((d) => uLow.includes(d))) return true;
+  if (FOREIGN_CJK_RE.test(`${title || ''} ${snippet || ''}`)) return true;
+  return false;
+}
+
 export async function searchWebSmart(query: string, limit = 5): Promise<WebLinkItem[]> {
-  const results = await fetchDuckDuckGoResults(query, limit);
+  const filterClean = (items: WebLinkItem[]) =>
+    items.filter((r) => !isForeignCjkSpam(r.url, r.title, r.snippet || '', query));
+
+  const results = filterClean(await fetchDuckDuckGoResults(query, limit));
   const seen = new Set(results.map((r) => r.url));
 
   if (results.length < 2) {
-    const bingItems = await fetchBingResults(query, limit);
+    const bingItems = filterClean(await fetchBingResults(query, limit));
     for (const item of bingItems) {
       if (!seen.has(item.url)) {
         seen.add(item.url);
@@ -561,7 +593,7 @@ export async function searchWebSmart(query: string, limit = 5): Promise<WebLinkI
   }
 
   if (results.length === 0) {
-    const fallbackItems = await fetchResultsViaHiddenWindow(query, limit);
+    const fallbackItems = filterClean(await fetchResultsViaHiddenWindow(query, limit));
     for (const item of fallbackItems) {
       if (!seen.has(item.url)) {
         seen.add(item.url);

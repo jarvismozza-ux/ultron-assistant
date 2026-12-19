@@ -3211,7 +3211,25 @@ export async function runSkillBotOnly(
       }
     );
     if (plan) {
-      return executePlannedAiAction(plan, userText, req, ctx);
+      let grounded = true;
+      if (
+        plan.action === 'web_listing' ||
+        plan.action === 'web_research' ||
+        plan.action === 'play_music' ||
+        plan.action === 'search_file'
+      ) {
+        const refText = `${userText} ${activeGoal?.topic || ''} ${(activeGoal?.candidates || []).join(' ')} ${lastWebQuery}`
+          .toLowerCase();
+        const qTokens = plan.query
+          .toLowerCase()
+          .split(/\s+/)
+          .map((t) => t.replace(/[^a-z0-9]/g, ''))
+          .filter((t) => t.length >= 3);
+        grounded = qTokens.length === 0 || qTokens.some((t) => refText.includes(t));
+      }
+      if (grounded) {
+        return executePlannedAiAction(plan, userText, req, ctx);
+      }
     }
   }
 

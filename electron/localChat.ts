@@ -624,6 +624,10 @@ Daftar action yang valid:
 11. {"action":"search_file","query":"..."} -> Mencari file/dokumen lokal di komputer.
 12. {"action":"chat"} -> Sapaan santai, obrolan umum, atau pertanyaan pengetahuan umum (misal "apa itu tanah aluvial?", "pengertian inflasi").
 
+Aturan wajib:
+- SELALU gunakan kata kunci topik asli dari pesan Bos dalam Bahasa Indonesia (JANGAN menerjemahkan ke bahasa lain, dan DILARANG mengarang kata/topik baru yang tidak disebut Bos).
+- Jika pesan Bos singkat/ambigu tapi masih ada "Misi aktif", hubungkan dengan Misi aktif tersebut.
+
 Contoh:
 - "eh cariin kavling seratus meteran daerah semarang" -> {"action":"web_listing","query":"jual tanah kavling 100 m2 semarang harga","open_browser":true}
 - "cari tanah 100 meter persegi di semarang" -> {"action":"web_listing","query":"jual tanah 100 m2 di semarang harga","open_browser":true}
