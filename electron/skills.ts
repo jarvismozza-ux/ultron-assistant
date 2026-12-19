@@ -47,6 +47,7 @@ import {
   AiPlannedAction,
   analyzeScreenWithOllama,
   answerComparisonWithOllama,
+  decideNextScreenStepWithOllama,
   LocalChatMessage,
   planActionWithOllama,
   streamLocalChat,
@@ -2945,6 +2946,130 @@ export function matchFastPathSkill(userText: string): SkillMatch | null {
   return null;
 }
 
+async function executeAutonomousScreenAgent(
+  goal: string,
+  ctx: SkillRunContext
+): Promise<ToolResult> {
+  const ollamaUrl = ctx.ollamaUrl || 'http://127.0.0.1:11434';
+  const ollamaModel = ctx.ollamaModel || 'qwen2.5:3b';
+  const maxSteps = 6;
+  const stepHistory: string[] = [];
+
+  for (let step = 1; step <= maxSteps; step++) {
+    ctx.onStreamChunk?.(`🤖 Langkah ${step}/${maxSteps}: Mengamati layar untuk "${goal}"...`);
+    const snap = await readActiveScreen();
+    if (snap.success) {
+      lastScreenSnapshot = snap;
+    }
+
+    const elements = (snap.elements || []).slice(0, 45);
+    const elementsText = elements
+      .map(
+        (el, i) =>
+          `[${i + 1}] (${el.type}) "${el.name}"${el.value ? ` [isi="${el.value}"]` : ''} @(${el.x},${el.y})`
+      )
+      .join('\n');
+
+    const decision = await decideNextScreenStepWithOllama(ollamaUrl, ollamaModel, {
+      goal,
+      stepIndex: step,
+      maxSteps,
+      windowTitle: snap.windowTitle || '',
+      processName: snap.processName || '',
+      url: snap.url || '',
+      elementsText,
+      screenText: snap.combinedText || '',
+      stepHistory,
+    });
+
+    if (!decision) {
+      return {
+        success: stepHistory.length > 0,
+        output:
+          stepHistory.length > 0
+            ? `Sudah aku jalankan ${stepHistory.length} langkah di layar (${stepHistory.join(' → ')}). Mau aku lanjutkan atau ada yang perlu dicek Bos?`
+            : `Otak AI lokal belum merespons keputusan layar untuk "${goal}" Bos. Pastikan Ollama aktif ya!`,
+      };
+    }
+
+    if (decision.tool === 'done') {
+      upsertActiveGoal(goal, activeGoal?.candidates || []);
+      return {
+        success: true,
+        output: decision.summary,
+      };
+    }
+
+    if (decision.tool === 'click') {
+      const target = elements[decision.id - 1];
+      if (!target) {
+        stepHistory.push(`Langkah ${step}: gagal klik [${decision.id}] (tidak ada di daftar)`);
+        continue;
+      }
+      ctx.onStreamChunk?.(`🖱️ Langkah ${step}/${maxSteps}: Klik [${decision.id}] "${target.name}"...`);
+      const res = await clickScreenPoint(target.x, target.y, snap.hwnd);
+      stepHistory.push(`Langkah ${step}: klik "${target.name}" (${res.success ? 'ok' : 'gagal'})`);
+      await new Promise((r) => setTimeout(r, 900));
+    } else if (decision.tool === 'type') {
+      const target = elements[decision.id - 1];
+      if (!target) {
+        stepHistory.push(`Langkah ${step}: gagal ketik di [${decision.id}] (tidak ada di daftar)`);
+        continue;
+      }
+      ctx.onStreamChunk?.(
+        `⌨️ Langkah ${step}/${maxSteps}: Ketik "${decision.text}" di [${decision.id}] "${target.name}"...`
+      );
+      const res = await typeAtScreenPoint({
+        x: target.x,
+        y: target.y,
+        text: decision.text,
+        targetHwnd: snap.hwnd,
+        pressEnter: decision.enter !== false,
+        clearExisting: true,
+        isCombobox: target.type === 'combobox',
+        submitButton: decision.enter !== false ? findNearbySubmitButton(snap, target) : null,
+      });
+      stepHistory.push(
+        `Langkah ${step}: ketik "${decision.text}" di "${target.name}" (${res.success ? 'ok' : 'gagal'})`
+      );
+      await new Promise((r) => setTimeout(r, 1200));
+    } else if (decision.tool === 'scroll') {
+      ctx.onStreamChunk?.(`🖱️ Langkah ${step}/${maxSteps}: Scroll ${decision.direction}...`);
+      const res = await scrollScreen(decision.direction, decision.speed || 'normal');
+      stepHistory.push(`Langkah ${step}: scroll ${decision.direction} (${res.success ? 'ok' : 'gagal'})`);
+      await new Promise((r) => setTimeout(r, 600));
+    } else if (decision.tool === 'key') {
+      ctx.onStreamChunk?.(`⌨️ Langkah ${step}/${maxSteps}: Tombol ${decision.key}...`);
+      if (decision.key === 'back' || decision.key === 'forward' || decision.key === 'refresh') {
+        await browserNavigate(decision.key);
+      } else {
+        await pressKeyOnScreen(decision.key);
+      }
+      stepHistory.push(`Langkah ${step}: tombol ${decision.key}`);
+      await new Promise((r) => setTimeout(r, 800));
+    } else if (decision.tool === 'open_url') {
+      ctx.onStreamChunk?.(`🌐 Langkah ${step}/${maxSteps}: Buka ${decision.url}...`);
+      await openUrl(decision.url);
+      stepHistory.push(`Langkah ${step}: buka ${decision.url}`);
+      await new Promise((r) => setTimeout(r, 2200));
+    } else if (decision.tool === 'open_app') {
+      ctx.onStreamChunk?.(`🚀 Langkah ${step}/${maxSteps}: Buka ${decision.app}...`);
+      await openApp(decision.app);
+      stepHistory.push(`Langkah ${step}: buka ${decision.app}`);
+      await new Promise((r) => setTimeout(r, 1600));
+    } else if (decision.tool === 'wait') {
+      await new Promise((r) => setTimeout(r, decision.ms || 1200));
+      stepHistory.push(`Langkah ${step}: tunggu`);
+    }
+  }
+
+  upsertActiveGoal(goal, activeGoal?.candidates || []);
+  return {
+    success: true,
+    output: `Selesai menjalankan ${maxSteps} langkah di layar Bos:\n${stepHistory.map((s) => `• ${s}`).join('\n')}\n\nMau aku lanjutkan atau cek bagian tertentu?`,
+  };
+}
+
 async function executePlannedAiAction(
   plan: AiPlannedAction,
   rawText: string,
@@ -3121,6 +3246,13 @@ async function executePlannedAiAction(
         pendingSlot = null;
         res = fileRes;
       }
+      break;
+    }
+    case 'screen_agent': {
+      pendingSlot = null;
+      toolName = 'screen_agent';
+      args = { goal: plan.goal };
+      res = await executeAutonomousScreenAgent(plan.goal, ctx);
       break;
     }
   }

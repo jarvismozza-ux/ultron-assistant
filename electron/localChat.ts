@@ -457,6 +457,7 @@ export type AiPlannedAction =
   | { action: 'open_target'; target: string }
   | { action: 'play_music'; query: string; platform?: 'youtube' | 'spotify' }
   | { action: 'search_file'; query: string }
+  | { action: 'screen_agent'; goal: string }
   | { action: 'chat' };
 
 export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
@@ -568,6 +569,11 @@ export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
       if (!q) return null;
       return { action: 'search_file', query: q };
     }
+    case 'screen_agent': {
+      const goal = asStr(parsed.goal);
+      if (!goal) return null;
+      return { action: 'screen_agent', goal };
+    }
     case 'chat':
       return { action: 'chat' };
     default:
@@ -622,7 +628,8 @@ Daftar action yang valid:
 9. {"action":"open_target","target":"..."} -> Membuka aplikasi Windows atau website tertentu.
 10. {"action":"play_music","query":"...","platform":"youtube"|"spotify"} -> Memutar lagu/musik.
 11. {"action":"search_file","query":"..."} -> Mencari file/dokumen lokal di komputer.
-12. {"action":"chat"} -> Sapaan santai, obrolan umum, atau pertanyaan pengetahuan umum (misal "apa itu tanah aluvial?", "pengertian inflasi").
+12. {"action":"screen_agent","goal":"..."} -> Tugas kontrol PC/layar berantai atau kompleks yang butuh beberapa langkah klik/ketik/scroll berulang di layar (misal "buka notepad lalu ketik...", "cari di layar terus pilih yang paling murah dan buka", "kerjakan di layar...").
+13. {"action":"chat"} -> Sapaan santai, obrolan umum, atau pertanyaan pengetahuan umum (misal "apa itu tanah aluvial?", "pengertian inflasi").
 
 Aturan wajib:
 - SELALU gunakan kata kunci topik asli dari pesan Bos dalam Bahasa Indonesia (JANGAN menerjemahkan ke bahasa lain, dan DILARANG mengarang kata/topik baru yang tidak disebut Bos).
@@ -636,6 +643,7 @@ Contoh:
 - "telusuri honda crv" -> {"action":"web_compare","query":"detail lengkap harga kelebihan kekurangan honda crv"}
 - (Browser lagi buka Mobil123) "coba liat toyota daerah semarang dong" -> {"action":"screen_fill","query":"toyota","filters":[{"field":"lokasi","value":"semarang"}],"submit":true}
 - "buka tokopedia lalu cari monitor 27 inch" -> {"action":"screen_fill","open_site":"tokopedia","query":"monitor 27 inch","submit":true}
+- "buka notepad lalu ketik daftar belanja" -> {"action":"screen_agent","goal":"buka notepad lalu ketik daftar belanja"}
 - "pencet yang hotel nomor satu di layar" -> {"action":"screen_click","target":"hotel"}
 - "apa sih yang tampil di layar ini?" -> {"action":"screen_read","question":"Apa yang tampil di layar ini?"}
 - "lagi pengen dengerin lagu tulus" -> {"action":"play_music","query":"tulus","platform":"youtube"}
@@ -678,6 +686,177 @@ ${recentHist ? `Obrolan terakhir:\n${recentHist}\n` : ''}Pesan Bos sekarang: "${
     const data = (await res.json()) as { message?: { content?: string } };
     const content = data.message?.content || '';
     return parseAiActionPlan(content);
+  } catch {
+    return null;
+  }
+}
+
+export type AgentStepAction =
+  | { tool: 'click'; id: number; reason?: string }
+  | { tool: 'type'; id: number; text: string; enter?: boolean; reason?: string }
+  | { tool: 'scroll'; direction: 'up' | 'down'; speed?: 'slow' | 'normal' | 'fast'; reason?: string }
+  | { tool: 'key'; key: 'enter' | 'escape' | 'tab' | 'back' | 'forward' | 'refresh'; reason?: string }
+  | { tool: 'open_url'; url: string; reason?: string }
+  | { tool: 'open_app'; app: string; reason?: string }
+  | { tool: 'wait'; ms?: number; reason?: string }
+  | { tool: 'done'; summary: string };
+
+export function parseAgentStepAction(rawContent: string): AgentStepAction | null {
+  if (!rawContent || typeof rawContent !== 'string') return null;
+  let cleaned = rawContent.trim();
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) cleaned = fenceMatch[1].trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+  cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+
+  let parsed: Record<string, unknown>;
+  try {
+    const obj = JSON.parse(cleaned);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    parsed = obj as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const tool = typeof parsed.tool === 'string' ? parsed.tool.trim().toLowerCase() : '';
+  const asStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const asInt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : Number(v));
+
+  switch (tool) {
+    case 'click': {
+      const id = asInt(parsed.id);
+      if (!Number.isFinite(id) || id < 1) return null;
+      return { tool: 'click', id, reason: asStr(parsed.reason) || undefined };
+    }
+    case 'type': {
+      const id = asInt(parsed.id);
+      const text = asStr(parsed.text);
+      if (!Number.isFinite(id) || id < 1 || !text) return null;
+      return {
+        tool: 'type',
+        id,
+        text,
+        enter: typeof parsed.enter === 'boolean' ? parsed.enter : true,
+        reason: asStr(parsed.reason) || undefined,
+      };
+    }
+    case 'scroll': {
+      const direction = asStr(parsed.direction).toLowerCase() === 'up' ? 'up' : 'down';
+      const sp = asStr(parsed.speed).toLowerCase();
+      const speed: 'slow' | 'normal' | 'fast' =
+        sp === 'slow' ? 'slow' : sp === 'fast' ? 'fast' : 'normal';
+      return { tool: 'scroll', direction, speed, reason: asStr(parsed.reason) || undefined };
+    }
+    case 'key': {
+      const k = asStr(parsed.key).toLowerCase();
+      const allowed = ['enter', 'escape', 'tab', 'back', 'forward', 'refresh'] as const;
+      if (!allowed.includes(k as (typeof allowed)[number])) return null;
+      return {
+        tool: 'key',
+        key: k as (typeof allowed)[number],
+        reason: asStr(parsed.reason) || undefined,
+      };
+    }
+    case 'open_url': {
+      const url = asStr(parsed.url);
+      if (!url) return null;
+      return { tool: 'open_url', url, reason: asStr(parsed.reason) || undefined };
+    }
+    case 'open_app': {
+      const app = asStr(parsed.app);
+      if (!app) return null;
+      return { tool: 'open_app', app, reason: asStr(parsed.reason) || undefined };
+    }
+    case 'wait':
+      return {
+        tool: 'wait',
+        ms: typeof parsed.ms === 'number' ? Math.min(4000, Math.max(300, parsed.ms)) : 1200,
+        reason: asStr(parsed.reason) || undefined,
+      };
+    case 'done': {
+      const summary = asStr(parsed.summary);
+      if (!summary) return null;
+      return { tool: 'done', summary };
+    }
+    default:
+      return null;
+  }
+}
+
+export async function decideNextScreenStepWithOllama(
+  baseUrl: string,
+  model: string,
+  params: {
+    goal: string;
+    stepIndex: number;
+    maxSteps: number;
+    windowTitle: string;
+    processName: string;
+    url: string;
+    elementsText: string;
+    screenText: string;
+    stepHistory: string[];
+  }
+): Promise<AgentStepAction | null> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const targetModel = model.trim() || 'qwen2.5:3b';
+
+  const systemPrompt = `Kamu adalah AI Operator PC Windows (mode Observe -> Think -> Act).
+Tugas: Capai tujuan Bos dengan memilih TEPAT 1 langkah aksi berikutnya dalam format JSON berdasarkan daftar elemen layar bernomor [1], [2], [3]...
+
+Tool yang tersedia:
+- {"tool":"click","id":12,"reason":"..."} -> Klik elemen bernomor [id] di layar.
+- {"tool":"type","id":4,"text":"...","enter":true,"reason":"..."} -> Klik kolom bernomor [id], ketik teks, lalu tekan Enter (atau false jika masih mau klik tombol lain).
+- {"tool":"scroll","direction":"down"|"up","speed":"slow"|"normal","reason":"..."} -> Scroll jendela aktif jika target belum terlihat.
+- {"tool":"key","key":"enter"|"escape"|"tab"|"back"|"forward"|"refresh","reason":"..."} -> Tekan tombol navigasi/keyboard.
+- {"tool":"open_url","url":"https://...","reason":"..."} -> Buka URL langsung di browser.
+- {"tool":"open_app","app":"notepad","reason":"..."} -> Buka aplikasi Windows.
+- {"tool":"wait","ms":1200,"reason":"..."} -> Tunggu halaman termuat.
+- {"tool":"done","summary":"..."} -> Jika tujuan Bos SUDAH tercapai, jelaskan ringkas apa yang tampak di layar (dalam Bahasa Indonesia akrab, panggil "Bos").
+
+Aturan:
+- Selalu pilih [id] yang benar-benar ada di daftar elemen layar.
+- Jangan mengulang aksi yang sama persis jika layar tidak berubah; coba scroll atau cara lain.
+- Jawab HANYA JSON valid.`;
+
+  const userPrompt = `Tujuan Bos: "${params.goal}"
+Langkah ke: ${params.stepIndex}/${params.maxSteps}
+Jendela aktif: ${params.processName || '-'} — "${params.windowTitle || '-'}"${params.url ? ` (${params.url})` : ''}
+Riwayat langkah sebelumnya:
+${params.stepHistory.length > 0 ? params.stepHistory.join('\n') : '(belum ada)'}
+
+Daftar elemen di layar:
+${params.elementsText || '(tidak ada elemen terdeteksi)'}
+
+Cuplikan teks layar:
+${(params.screenText || '').slice(0, 1100) || '(kosong)'}`;
+
+  try {
+    const res = await fetch(`${clean}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: targetModel,
+        stream: false,
+        format: 'json',
+        keep_alive: '15m',
+        options: {
+          temperature: 0,
+          num_ctx: 4096,
+          num_predict: 180,
+        },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { message?: { content?: string } };
+    return parseAgentStepAction(data.message?.content || '');
   } catch {
     return null;
   }
