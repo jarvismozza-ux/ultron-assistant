@@ -412,6 +412,19 @@ async function executeWebResearch(
   ctx?: SkillRunContext
 ): Promise<ToolResult> {
   ctx?.onStreamChunk?.(`🔍 Lagi nyari info terbaik buat "${query}"...`);
+  if (
+    specificIdx !== null &&
+    specificIdx >= 1 &&
+    specificIdx <= existingResults.length &&
+    /^https:\/\/www\.google\.com\/search\?q=/i.test(existingResults[specificIdx - 1].url)
+  ) {
+    const picked = existingResults[specificIdx - 1];
+    return executeGoalComparisonOrQuestion(
+      `detail lengkap, harga, kelebihan dan kekurangan ${picked.title}`,
+      ctx
+    );
+  }
+
   let results = existingResults;
   if (results.length === 0) {
     const curatedQuery = /\b(daftar|review|ulasan)\b/i.test(query) ? query : `${query} daftar review`;
@@ -464,17 +477,18 @@ async function executeWebResearch(
 
   if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
     best = { ...results[specificIdx - 1], recommended: true };
-    finalLinks = results.map((r, i) => ({ ...r, recommended: i === specificIdx - 1 }));
+    finalLinks = [best];
   } else {
     const loadedIdx = digests.findIndex((d) => d.loaded);
     bestDigestIdx = loadedIdx >= 0 ? loadedIdx : 0;
     const chosenTarget = targets[bestDigestIdx] || targets[0];
     best = { ...chosenTarget, recommended: true };
+    const otherLoaded = targets.filter(
+      (r, idx) => r.url !== best.url && digests[idx]?.loaded
+    );
     finalLinks = [
       best,
-      ...targets
-        .filter((r) => r.url !== best.url)
-        .map((r) => ({ ...r, recommended: false })),
+      ...otherLoaded.map((r) => ({ ...r, recommended: false })),
     ];
   }
 
@@ -495,6 +509,26 @@ async function executeWebResearch(
     if (aiRes.usedOllama && aiRes.reply) {
       const cands = extractCandidatesFromText(aiRes.reply);
       upsertActiveGoal(query, cands);
+      if (cands.length >= 2) {
+        const candidateLinks: WebLinkItem[] = cands.slice(0, 4).map((cand, idx) => ({
+          title: cand,
+          url: `https://www.google.com/search?q=${encodeURIComponent(`${cand} ${query}`)}`,
+          domain: `Cek / telusuri ${cand}`,
+          snippet: `Klik untuk buka di Google, atau tekan ikon kaca pembesar untuk telusuri detail ${cand}`,
+          recommended: idx === 0,
+        }));
+        candidateLinks.push({
+          ...best,
+          domain: `Sumber utama: ${best.domain || 'web'}`,
+          recommended: false,
+        });
+        lastWebResults = candidateLinks;
+        return {
+          success: true,
+          output: aiRes.reply,
+          links: candidateLinks,
+        };
+      }
       return {
         success: true,
         output: aiRes.reply,
@@ -1818,13 +1852,15 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka", "coba cek yang ini, yang hotel A", "coba cek mobil A")
+  // 7a-2. Click element/link directly on active Windows screen ("klik traveloka", "coba cek yang ini, yang hotel A", "telusuri mobil A")
   const clickMatch = lower.match(/^(?:tolong\s+|coba\s+)?(?:klik|pencet|tekan|click)\s+(.+)/i);
   const naturalPickMatch = lower.match(
-    /^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|bukakan|pilih|lihat|liat)\s+(?:yang\s+ini\s*,?\s*)?(?:yang|yg)\s+(.+)/i
+    /^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|bukakan|pilih|lihat|liat|telusuri|telusur|jelajahi)\s+(?:yang\s+ini\s*,?\s*)?(?:yang|yg)\s+(.+)/i
   );
   const goalCheckMatch = activeGoal?.active
-    ? lower.match(/^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|pilih|lihat|liat)\s+(.+)/i)
+    ? lower.match(
+        /^(?:tolong\s+|coba\s+)?(?:cek|cekin|buka|bukain|pilih|lihat|liat|telusuri|telusur|jelajahi)\s+(.+)/i
+      )
     : null;
   const pickedNumForWeb = parsePickedIndex(lower);
   const isPickedNumberWithWeb =
@@ -1832,6 +1868,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
   const isScreenOrFileMeta = /\b(layar|screen|halaman|tab|file|dokumen|rekomen|rekomendasi|laptop|cpu|ram|baterai|spek|spesifikasi)\b/i.test(
     lower
   );
+  const isTelusuriVerb = /^(?:tolong\s+|coba\s+)?(?:telusuri|telusur|jelajahi)\b/i.test(lower);
   const rawClickTarget =
     clickMatch?.[1] ||
     (!isScreenOrFileMeta ? naturalPickMatch?.[1] || goalCheckMatch?.[1] : undefined);
@@ -1843,6 +1880,29 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       )
     );
     if (targetLabel) {
+      if (isTelusuriVerb && activeGoal?.active) {
+        const matchedCand =
+          activeGoal.candidates.find((c) => {
+            const cLow = c.toLowerCase();
+            const tLow = targetLabel.toLowerCase();
+            return cLow.includes(tLow) || tLow.includes(cLow);
+          }) || targetLabel;
+        if (!activeGoal.inspectedHistory.includes(matchedCand)) {
+          activeGoal.inspectedHistory.push(matchedCand);
+        }
+        return {
+          skillId: 'goal_inspect_candidate',
+          toolName: 'web_research',
+          args: { target: matchedCand, topic: activeGoal.topic },
+          nextPendingSlot: 'pick_web',
+          run: async (ctx) =>
+            executeGoalComparisonOrQuestion(
+              `detail lengkap, harga, kelebihan dan kekurangan ${matchedCand}`,
+              ctx
+            ),
+          formatReply: (res) => res.output,
+        };
+      }
       return {
         skillId: 'click_on_screen',
         toolName: 'click_on_screen',
