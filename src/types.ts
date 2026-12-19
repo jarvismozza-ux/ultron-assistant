@@ -42,6 +42,10 @@ export interface UltronBridge {
   quitApp: () => Promise<void>;
   checkOllama: (baseUrl: string) => Promise<boolean>;
   listOllamaModels: (baseUrl: string) => Promise<string[]>;
+  pullOllamaModel: (
+    baseUrl: string,
+    modelName: string
+  ) => Promise<{ success: boolean; error?: string }>;
   runCommand: (payload: {
     text: string;
     history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -57,6 +61,7 @@ export interface UltronBridge {
   speakNeural: (text: string, lang: 'id-ID' | 'en-US') => Promise<string | null>;
   onChatStream: (cb: (chunk: string) => void) => () => void;
   onToolEvent: (cb: (event: ToolEvent) => void) => () => void;
+  onOllamaPullProgress: (cb: (progress: { status: string; percent?: number }) => void) => () => void;
   onGlobalShortcut: (cb: () => void) => () => void;
 }
 

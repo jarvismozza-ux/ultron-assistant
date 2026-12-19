@@ -3,6 +3,7 @@ import {
   Activity,
   Clipboard,
   Cpu,
+  Download,
   Eye,
   FileText,
   FolderOpen,
@@ -30,6 +31,10 @@ interface HudPanelProps {
   settings: UltronSettings;
   ollamaOnline: boolean;
   ollamaModels: string[];
+  pullingModel?: string | null;
+  pullStatus?: string;
+  pullPercent?: number | null;
+  onPullModel?: (modelName: string) => void;
   isThinking: boolean;
   streamingText: string;
   liveToolEvents: ToolEvent[];
@@ -54,6 +59,10 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   settings,
   ollamaOnline,
   ollamaModels,
+  pullingModel = null,
+  pullStatus = '',
+  pullPercent = null,
+  onPullModel,
   isThinking,
   streamingText,
   liveToolEvents,
@@ -75,6 +84,9 @@ export const HudPanel: React.FC<HudPanelProps> = ({
   const [input, setInput] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const has7b = ollamaModels.some((m) => m.includes('qwen2.5:7b'));
+  const showInstall7bBanner =
+    settings.enableLocalAiChat && ollamaOnline && !has7b && Boolean(onPullModel);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -165,9 +177,47 @@ export const HudPanel: React.FC<HudPanelProps> = ({
         </div>
       </div>
 
+      {/* qwen2.5:7b Upgrade Banner */}
+      {(showInstall7bBanner || Boolean(pullingModel)) && (
+        <div className="px-3 py-2 bg-slate-900 border-b border-sky-400/25 text-[11px]">
+          {pullingModel ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-sky-200">
+                <span className="truncate">
+                  Mengunduh {pullingModel}... {pullStatus}
+                </span>
+                {pullPercent !== null && (
+                  <span className="font-mono text-sky-300 shrink-0">{pullPercent}%</span>
+                )}
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-sky-400 transition-all duration-300"
+                  style={{ width: `${pullPercent ?? 10}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-200 truncate">
+                Otak 7B lebih pintar &amp; paham perintah PC
+              </span>
+              <button
+                type="button"
+                onClick={() => onPullModel?.('qwen2.5:7b')}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold transition-colors"
+              >
+                <Download className="w-3 h-3" />
+                <span>Install qwen2.5:7b (~4.7 GB)</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Collapsible Settings Drawer */}
       {showSettings && (
-        <div className="p-3 bg-slate-900/80 border-b border-white/10 space-y-2.5 text-xs">
+        <div className="p-3 bg-slate-900 border-b border-white/10 space-y-2.5 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-sky-300">Pengaturan ULTRON</span>
             <button
@@ -227,7 +277,7 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                 >
                   {ollamaModels.length === 0 ? (
                     <option value={settings.ollamaModel}>
-                      {settings.ollamaModel || 'qwen2.5:3b'}
+                      {settings.ollamaModel || 'qwen2.5:7b'}
                     </option>
                   ) : (
                     ollamaModels.map((m) => (
@@ -246,6 +296,19 @@ export const HudPanel: React.FC<HudPanelProps> = ({
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
               </div>
+              {ollamaOnline && !has7b && onPullModel && (
+                <button
+                  type="button"
+                  disabled={Boolean(pullingModel)}
+                  onClick={() => onPullModel('qwen2.5:7b')}
+                  className="mt-0.5 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-700 disabled:text-slate-400 text-slate-950 font-semibold text-[11px] transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {pullingModel ? `Mengunduh ${pullingModel}...` : 'Install & Pakai qwen2.5:7b'}
+                  </span>
+                </button>
+              )}
             </div>
           )}
         </div>

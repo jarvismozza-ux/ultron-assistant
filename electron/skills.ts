@@ -4,11 +4,13 @@ import path from 'path';
 import {
   browserNavigate,
   clickScreenPoint,
+  closeWindowOrApp,
   extractScreenWebLinks,
   fetchPageContent,
   filterNonGenericLinks,
   findNearbySubmitButton,
   findSearchInputOnScreen,
+  focusWindow,
   getActiveWindowBrief,
   getClipboardText,
   getSystemStats,
@@ -16,10 +18,13 @@ import {
   isAdOrSponsoredElement,
   isDefinitionOrNoiseLink,
   isGenericPortalLink,
+  listOpenWindows,
   lockWorkstation,
+  manageWindowState,
   mediaControl,
   minimizeAllWindows,
   openApp,
+  openFolder,
   openLocalPath,
   openUrl,
   pasteIntoFocusedWindow,
@@ -28,14 +33,17 @@ import {
   rankRecommendedLinks,
   readActiveScreen,
   saveScreenshotToPictures,
+  ScreenKeyAction,
   ScreenSnapshot,
   scrollScreen,
   searchLocalFiles,
   searchWeb,
   searchWebSmart,
+  setSystemBrightness,
   stopBackgroundMusic,
   ToolResult,
   typeAtScreenPoint,
+  typeInActiveWindow,
   WebLinkItem,
 } from './pcControl';
 import {
@@ -49,6 +57,7 @@ import {
   analyzeScreenWithOllama,
   answerComparisonWithOllama,
   decideNextScreenStepWithOllama,
+  DEFAULT_OLLAMA_MODEL,
   LocalChatMessage,
   planActionWithOllama,
   streamLocalChat,
@@ -382,7 +391,7 @@ async function executeGoalComparisonOrQuestion(
   if (ctx?.enableLocalAiChat) {
     const aiRes = await answerComparisonWithOllama(
       ctx.ollamaUrl || 'http://127.0.0.1:11434',
-      ctx.ollamaModel || 'qwen2.5:3b',
+      ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
       {
         topic: topic || searchQ,
         userQuestion,
@@ -476,7 +485,7 @@ async function executeListingSearch(
   if (ctx?.enableLocalAiChat) {
     const aiRes = await summarizeWebResearch(
       ctx.ollamaUrl || 'http://127.0.0.1:11434',
-      ctx.ollamaModel || 'qwen2.5:3b',
+      ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
       cleanQuery,
       digests,
       best,
@@ -612,7 +621,7 @@ async function executeWebResearch(
   if (ctx?.enableLocalAiChat) {
     const aiRes = await summarizeWebResearch(
       ctx.ollamaUrl || 'http://127.0.0.1:11434',
-      ctx.ollamaModel || 'qwen2.5:3b',
+      ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
       query,
       digests,
       best,
@@ -734,7 +743,7 @@ async function executeScreenAwareRecommendation(
       if (ctx?.enableLocalAiChat) {
         const aiRes = await analyzeScreenWithOllama(
           ctx.ollamaUrl || 'http://127.0.0.1:11434',
-          ctx.ollamaModel || 'qwen2.5:3b',
+          ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
           `${userQuestion} (Aku sudah klik hasil #1: ${best.title})`,
           snap,
           finalLinks,
@@ -780,7 +789,7 @@ async function executeScreenAwareRecommendation(
     if (ctx?.enableLocalAiChat) {
       const aiRes = await analyzeScreenWithOllama(
         ctx.ollamaUrl || 'http://127.0.0.1:11434',
-        ctx.ollamaModel || 'qwen2.5:3b',
+        ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
         userQuestion,
         snap,
         screenLinks,
@@ -837,7 +846,7 @@ async function executeReadScreen(
   if (ctx?.enableLocalAiChat) {
     const aiRes = await analyzeScreenWithOllama(
       ctx.ollamaUrl || 'http://127.0.0.1:11434',
-      ctx.ollamaModel || 'qwen2.5:3b',
+      ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
       userQuestion,
       snap,
       screenLinks,
@@ -873,7 +882,8 @@ async function executeReadScreen(
 
 async function executeClickOnScreen(
   targetLabel: string,
-  ctx?: SkillRunContext
+  ctx?: SkillRunContext,
+  clickType: 'left' | 'double' | 'right' = 'left'
 ): Promise<ToolResult> {
   const liveSnap = await readActiveScreen();
   const snap = liveSnap.success ? liveSnap : lastScreenSnapshot;
@@ -913,7 +923,11 @@ async function executeClickOnScreen(
       (el.type === 'link' ||
         el.type === 'button' ||
         el.type === 'input' ||
-        el.type === 'combobox')
+        el.type === 'combobox' ||
+        el.type === 'tab' ||
+        el.type === 'menu' ||
+        el.type === 'listitem' ||
+        el.type === 'checkbox')
     ) {
       score += 2;
     }
@@ -941,11 +955,17 @@ async function executeClickOnScreen(
   }
 
   if (bestEl.x > 0 && bestEl.y > 0) {
-    const clickRes = await clickScreenPoint(bestEl.x, bestEl.y, snap.hwnd);
+    const clickRes = await clickScreenPoint(bestEl.x, bestEl.y, snap.hwnd, clickType);
     if (clickRes.success) {
+      const actionLabel =
+        clickType === 'double'
+          ? 'klik dua kali'
+          : clickType === 'right'
+            ? 'klik kanan'
+            : 'klik';
       return {
         success: true,
-        output: `Siap Bos! Langsung aku klik "${bestEl.name}" di layar ${snap.processName}. Mau aku bacain detailnya, bandingin, atau balik ke sebelumnya?`,
+        output: `Siap Bos! Langsung aku ${actionLabel} "${bestEl.name}" di layar ${snap.processName}. Mau lanjut apa lagi?`,
       };
     }
   }
@@ -1099,7 +1119,7 @@ async function executeTypeAndSearchOnScreen(
       if (ctx?.enableLocalAiChat) {
         const aiRes = await analyzeScreenWithOllama(
           ctx.ollamaUrl || 'http://127.0.0.1:11434',
-          ctx.ollamaModel || 'qwen2.5:3b',
+          ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
           `Aku baru mengetik dan mencari "${resolvedText}" di ${postSnap.windowTitle || snap.windowTitle}. Jelaskan hasil utama yang muncul di layar sekarang dan tanya mau cek/klik yang mana.`,
           postSnap,
           postLinks,
@@ -1405,7 +1425,7 @@ async function selectDropdownOptionOnScreen(
     if (ctx?.enableLocalAiChat) {
       const aiRes = await analyzeScreenWithOllama(
         ctx.ollamaUrl || 'http://127.0.0.1:11434',
-        ctx.ollamaModel || 'qwen2.5:3b',
+        ctx.ollamaModel || DEFAULT_OLLAMA_MODEL,
         `Aku baru menjalankan di layar: ${actionsDone.join(', ')}. Jelaskan opsi A, B, C, D yang tampil di layar sekarang, kasih saran terbaik, dan tanya kebutuhan Bos berikutnya.`,
         postSnap,
         postLinks,
@@ -1447,17 +1467,18 @@ const WEB_SHORTCUTS: Record<string, string> = {
 };
 
 export const SKILL_LIST_INFO = [
+  '• Kontrol jendela & aplikasi: "keluar dari browser", "tutup chrome", "tutup jendela ini", "pindah ke excel", "balik ke desktop", "maximize", "geser jendela ke kiri/kanan", "aplikasi apa yang kebuka?"',
+  '• Keyboard & shortcut: "simpan file", "copy/paste/undo/redo", "pilih semua", "ketik <teks>", "pindah tab", "tutup tab", "alt tab"',
   '• Telepon ChatGPT: "telepon ChatGPT" / "pengen ngobrol sama GPT"',
-  '• Kontrol layar & website apa pun: "baca layar ini", "cari <kata> di kolom pencarian", "ketik <teks>", "isi kolom <nama> dengan <nilai>", "klik <nama link/tombol>", "scroll pelan2", "back/forward/refresh", "tekan enter/esc"',
+  '• Kontrol layar & website apa pun: "baca layar ini", "cari <kata> di kolom pencarian", "klik <nama>", "klik dua kali <folder>", "scroll pelan2", "back/forward/refresh"',
+  '• Perintah gabungan (multi-langkah): "keluar dari browser terus buka excel", "pindah ke word lalu simpan"',
   '• Riset & telusuri web pintar: "cariin hotel di Bali" → "telusuri yg rekomen" / "buka nomor 1" / "bandingkan"',
   '• Putar lagu (latar): "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
-  '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
-  '• Cari file PC (kata kunci bebas): "cari file yang ada kata laporan 2026"',
-  '• Catatan cepat: "catat beli kopi" / "lihat catatan" / "hapus catatan"',
-  '• Hitung cepat: "hitung 25000 * 12" / "15% dari 200000"',
-  '• Kontrol layar & PC: "ambil screenshot", "minimize semua", "kunci layar"',
-  '• Kontrol media: "pause", "skip lagu", "suara kekecilan", "berisik mute"',
-  '• Info PC & Waktu: "laptop lemot nih cekin", "tadi copy apa", "jam berapa"',
+  '• Buka aplikasi & folder: "bukain chrome", "buka folder downloads", "buka drive D"',
+  '• Cari file PC: "cari file yang ada kata laporan 2026"',
+  '• Catatan & Hitung cepat: "catat beli kopi" / "hitung 25000 * 12"',
+  '• Kontrol sistem & media: "ambil screenshot", "kunci layar", "besarin volume", "terangin layar", "pause"',
+  '• Otak AI Lokal: default qwen2.5:7b (fallback otomatis ke qwen2.5:3b bila belum terpasang)',
 ].join('\n');
 
 export function matchLocalSkill(userText: string): SkillMatch | null {
@@ -1825,24 +1846,55 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     };
   }
 
-  // 7a-0a. Keyboard shortcuts on active window ("tekan enter", "pencet esc", "tutup tab", "tab baru")
+  // 7a-0a. Keyboard shortcuts & window lifecycle on active window (single-intent only; compound commands go to AI Router sequence)
+  const isCompoundCmd =
+    /\b(lalu|terus|trus|kemudian|habis\s+itu|setelah\s+itu|sambil)\b/i.test(lower);
+
   const pressKeyMatch = lower.match(
-    /^(?:tolong\s+|coba\s+|eh\s+)?(?:tekan|pencet|press)\s+(?:tombol\s+)?(enter|esc|escape|tab|page\s*down|page\s*up)$/i
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:tekan|pencet|press)\s+(?:tombol\s+)?(enter|esc|escape|tab|backspace|delete|del|spasi|space|page\s*down|page\s*up|home|end)$/i
   );
   const tabKeyMatch = lower.match(
-    /^(?:tolong\s+|coba\s+|eh\s+)?(?:buka\s+)?(tutup\s+tab|tab\s+baru)$/i
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:buka\s+)?(tutup\s+tab|tab\s+baru|pindah\s+tab|tab\s+berikutnya|tab\s+sebelumnya|buka\s+(?:lagi|ulang)\s+tab(?:\s+yang\s+ketutup)?|buka\s+tab\s+yang\s+ketutup)(?:\s+dong|\s+aja|\s+ya)?$/i
   );
-  if (pressKeyMatch || tabKeyMatch) {
-    let keyAction: 'enter' | 'escape' | 'tab' | 'close_tab' | 'new_tab' | 'page_down' | 'page_up' =
-      'enter';
-    if (tabKeyMatch) {
-      keyAction = /tutup/i.test(tabKeyMatch[1]) ? 'close_tab' : 'new_tab';
+  const quickHotkeyMap: Array<{ re: RegExp; key: ScreenKeyAction }> = [
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:simpan\s+(?:file|filenya|dokumen|dokumennya)?|save(?:\s+file)?|ctrl\s*\+?\s*s)(?:\s+dong|\s+aja|\s+ya)?$/i, key: 'save' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:salin(?:\s+ini)?|copy(?:\s+ini)?|ctrl\s*\+?\s*c)(?:\s+dong|\s+aja)?$/i, key: 'copy' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:tempel(?:\s+di\s*sini)?|paste(?:\s+here)?|ctrl\s*\+?\s*v)(?:\s+dong|\s+aja)?$/i, key: 'paste' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:cut|potong\s+ini|ctrl\s*\+?\s*x)(?:\s+dong|\s+aja)?$/i, key: 'cut' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:undo|urungkan|batalin\s+ketikan|ctrl\s*\+?\s*z)(?:\s+dong|\s+aja)?$/i, key: 'undo' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:redo|ulangi\s+aksi|ctrl\s*\+?\s*y)(?:\s+dong|\s+aja)?$/i, key: 'redo' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:pilih\s+semua|select\s+all|blok\s+semua|ctrl\s*\+?\s*a)(?:\s+dong|\s+aja)?$/i, key: 'select_all' },
+    { re: /^(?:tolong\s+|coba\s+|eh\s+)?(?:pindah\s+jendela|ganti\s+jendela|alt\s*\+?\s*tab)(?:\s+dong|\s+aja)?$/i, key: 'switch_window' },
+  ];
+  const matchedQuickHotkey = !isCompoundCmd
+    ? quickHotkeyMap.find((h) => h.re.test(lower))
+    : undefined;
+
+  if (!isCompoundCmd && (pressKeyMatch || tabKeyMatch || matchedQuickHotkey)) {
+    let keyAction: ScreenKeyAction = 'enter';
+    if (matchedQuickHotkey) {
+      keyAction = matchedQuickHotkey.key;
+    } else if (tabKeyMatch) {
+      const tk = tabKeyMatch[1].toLowerCase();
+      if (tk.includes('tutup')) keyAction = 'close_tab';
+      else if (tk.includes('baru')) keyAction = 'new_tab';
+      else if (tk.includes('sebelum')) keyAction = 'prev_tab';
+      else if (tk.includes('ketutup') || tk.includes('lagi') || tk.includes('ulang')) {
+        keyAction = 'reopen_tab';
+      } else {
+        keyAction = 'next_tab';
+      }
     } else if (pressKeyMatch) {
       const k = pressKeyMatch[1].toLowerCase().replace(/\s+/g, '');
       if (k === 'esc' || k === 'escape') keyAction = 'escape';
       else if (k === 'tab') keyAction = 'tab';
+      else if (k === 'backspace') keyAction = 'backspace';
+      else if (k === 'delete' || k === 'del') keyAction = 'delete';
+      else if (k === 'spasi' || k === 'space') keyAction = 'space';
       else if (k === 'pagedown') keyAction = 'page_down';
       else if (k === 'pageup') keyAction = 'page_up';
+      else if (k === 'home') keyAction = 'home';
+      else if (k === 'end') keyAction = 'end';
       else keyAction = 'enter';
     }
     return {
@@ -1853,6 +1905,173 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       run: async () => pressKeyOnScreen(keyAction),
       formatReply: (res) => res.output,
     };
+  }
+
+  // 7a-0a2. Window lifecycle & app switching (single-intent only; compound goes to AI Router sequence)
+  if (!isCompoundCmd) {
+    const closeBrowserMatch = lower.match(
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:keluar(?:\s+dari)?|tutup|close|matikan|matiin|akhiri)\s+(?:aplikasi\s+|jendela\s+)?(?:browser|peramban)(?:nya)?(?:\s+dong|\s+aja|\s+ya|\s+bos)?$/i
+    );
+    if (closeBrowserMatch) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'close_app', target: 'browser' },
+        nextPendingSlot: null,
+        run: async () => closeWindowOrApp('browser'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    const closeActiveMatch =
+      lower.match(
+        /^(?:tolong\s+|coba\s+|eh\s+)?(?:tutup|close|keluar(?:\s+dari)?)\s+(?:jendela|aplikasi|window|halaman|sini)(?:\s+ini)?(?:\s+dong|\s+aja|\s+ya|\s+bos)?$/i
+      ) || lower.match(/^(?:alt\s*\+?\s*f4|close\s+window)$/i);
+    if (closeActiveMatch) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'close_active' },
+        nextPendingSlot: null,
+        run: async () => closeWindowOrApp(),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    const closeSpecificAppMatch = lower.match(
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:keluar(?:\s+dari)?|tutup|close|matikan|matiin)\s+(?:aplikasi\s+|jendela\s+)?(chrome|google\s+chrome|edge|microsoft\s+edge|firefox|brave|notepad|word|microsoft\s+word|excel|microsoft\s+excel|powerpoint|ppt|explorer|file\s+explorer|vscode|vs\s+code|whatsapp|wa|telegram|discord|spotify|paint|kalkulator|calculator|cmd|terminal|powershell)(?:nya)?(?:\s+dong|\s+aja|\s+ya|\s+bos)?$/i
+    );
+    if (closeSpecificAppMatch?.[1]) {
+      const targetApp = closeSpecificAppMatch[1].trim();
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'close_app', target: targetApp },
+        nextPendingSlot: null,
+        run: async () => closeWindowOrApp(targetApp),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    const focusAppMatch = lower.match(
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:pindah|fokus|geser|switch|balik)\s+(?:ke\s+)?(?:aplikasi\s+|jendela\s+)?(browser|chrome|google\s+chrome|edge|microsoft\s+edge|firefox|brave|notepad|word|microsoft\s+word|excel|microsoft\s+excel|powerpoint|ppt|explorer|file\s+explorer|vscode|vs\s+code|whatsapp|wa|telegram|discord|spotify)(?:nya)?(?:\s+dong|\s+aja|\s+ya|\s+bos)?$/i
+    );
+    if (focusAppMatch?.[1]) {
+      const targetApp = focusAppMatch[1].trim();
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'focus_app', target: targetApp },
+        nextPendingSlot: null,
+        run: async () => focusWindow(targetApp),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:balik\s+ke\s+desktop|tampilkan\s+desktop|ke\s+desktop|show\s+desktop)(?:\s+dong|\s+aja|\s+ya)?$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'show_desktop' },
+        nextPendingSlot: null,
+        run: async () => manageWindowState('show_desktop'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:maximize|perbesar\s+jendela|layar\s+penuh\s+jendela|gede(?:in|kan)\s+jendela)(?:\s+ini)?(?:\s+dong|\s+aja)?$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'maximize' },
+        nextPendingSlot: null,
+        run: async () => manageWindowState('maximize'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:minimize\s+jendela(?:\s+ini)?|kecil(?:in|kan)\s+jendela(?:\s+ini)?)(?:\s+dong|\s+aja)?$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'minimize' },
+        nextPendingSlot: null,
+        run: async () => manageWindowState('minimize'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:geser\s+jendela\s+ke\s+kiri|snap\s+kiri)(?:\s+dong|\s+aja)?$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'snap_left' },
+        nextPendingSlot: null,
+        run: async () => manageWindowState('snap_left'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:geser\s+jendela\s+ke\s+kanan|snap\s+kanan)(?:\s+dong|\s+aja)?$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'snap_right' },
+        nextPendingSlot: null,
+        run: async () => manageWindowState('snap_right'),
+        formatReply: (res) => res.output,
+      };
+    }
+
+    if (
+      /^(?:aplikasi|jendela|program)\s+apa\s*(?:aja|saja)?\s+yang\s+(?:lagi\s+)?(?:terbuka|kebuka|jalan|aktif)\??$/i.test(
+        lower
+      )
+    ) {
+      return {
+        skillId: 'window_control',
+        toolName: 'window_control',
+        args: { op: 'list_windows' },
+        nextPendingSlot: null,
+        run: async () => {
+          const wins = await listOpenWindows();
+          if (wins.length === 0) {
+            return { success: true, output: 'Belum ada jendela aplikasi lain yang terbuka Bos.' };
+          }
+          const lines = wins
+            .slice(0, 12)
+            .map(
+              (w, i) =>
+                `${i + 1}. **${w.processName || 'app'}**${w.isMinimized ? ' (minimized)' : ''} — ${w.windowTitle.slice(0, 60)}`
+            );
+          return {
+            success: true,
+            output: `Aplikasi yang lagi terbuka (${wins.length}):\n${lines.join('\n')}`,
+          };
+        },
+        formatReply: (res) => res.output,
+      };
+    }
   }
 
   // 7a-0b2. Multi-step / multi-field screen command ("buka mobil123 lalu cari toyota lokasi semarang", "coba cek toyota lokasi semarang")
@@ -2928,6 +3147,7 @@ const FAST_PATH_SKILL_IDS = new Set([
   'browser_forward',
   'browser_refresh',
   'press_key',
+  'window_control',
   'scroll_screen',
   'web_research_item',
   'open_web_result',
@@ -2954,21 +3174,32 @@ async function executeAutonomousScreenAgent(
   ctx: SkillRunContext
 ): Promise<ToolResult> {
   const ollamaUrl = ctx.ollamaUrl || 'http://127.0.0.1:11434';
-  const ollamaModel = ctx.ollamaModel || 'qwen2.5:3b';
-  const maxSteps = 6;
+  const ollamaModel = ctx.ollamaModel || DEFAULT_OLLAMA_MODEL;
+  const maxSteps = 10;
   const stepHistory: string[] = [];
 
   for (let step = 1; step <= maxSteps; step++) {
     ctx.onStreamChunk?.(`🤖 Langkah ${step}/${maxSteps}: Mengamati layar untuk "${goal}"...`);
-    const snap = await readActiveScreen();
+    const [snap, openWins] = await Promise.all([readActiveScreen(), listOpenWindows()]);
     if (snap.success) {
       lastScreenSnapshot = snap;
     }
 
+    const openWindowsText =
+      openWins.length > 0
+        ? openWins
+            .slice(0, 12)
+            .map(
+              (w, i) =>
+                `${i + 1}. ${w.processName || 'app'}${w.isMinimized ? ' [minimized]' : ''}${w.isBrowser ? ' [browser]' : ''} — "${w.windowTitle.slice(0, 50)}"`
+            )
+            .join('\n')
+        : '';
+
     const goalTargetsAd = /\b(iklan|ad|ads|skip|lewati|tutup)\b/i.test(goal);
     const elements = (snap.elements || [])
       .filter((el) => goalTargetsAd || !isAdOrSponsoredElement(el))
-      .slice(0, 45);
+      .slice(0, 60);
     const elementsText = elements
       .map(
         (el, i) =>
@@ -2983,6 +3214,7 @@ async function executeAutonomousScreenAgent(
       windowTitle: snap.windowTitle || '',
       processName: snap.processName || '',
       url: snap.url || '',
+      openWindowsText,
       elementsText,
       screenText: snap.combinedText || '',
       stepHistory,
@@ -3012,9 +3244,16 @@ async function executeAutonomousScreenAgent(
         stepHistory.push(`Langkah ${step}: gagal klik [${decision.id}] (tidak ada di daftar)`);
         continue;
       }
-      ctx.onStreamChunk?.(`🖱️ Langkah ${step}/${maxSteps}: Klik [${decision.id}] "${target.name}"...`);
-      const res = await clickScreenPoint(target.x, target.y, snap.hwnd);
-      stepHistory.push(`Langkah ${step}: klik "${target.name}" (${res.success ? 'ok' : 'gagal'})`);
+      const clickType = decision.click_type || 'left';
+      const clickLabel =
+        clickType === 'double' ? 'Klik 2x' : clickType === 'right' ? 'Klik kanan' : 'Klik';
+      ctx.onStreamChunk?.(
+        `🖱️ Langkah ${step}/${maxSteps}: ${clickLabel} [${decision.id}] "${target.name}"...`
+      );
+      const res = await clickScreenPoint(target.x, target.y, snap.hwnd, clickType);
+      stepHistory.push(
+        `Langkah ${step}: ${clickLabel.toLowerCase()} "${target.name}" (${res.success ? 'ok' : 'gagal'})`
+      );
       await new Promise((r) => setTimeout(r, 900));
     } else if (decision.tool === 'type') {
       const target = elements[decision.id - 1];
@@ -3039,6 +3278,11 @@ async function executeAutonomousScreenAgent(
         `Langkah ${step}: ketik "${decision.text}" di "${target.name}" (${res.success ? 'ok' : 'gagal'})`
       );
       await new Promise((r) => setTimeout(r, 1200));
+    } else if (decision.tool === 'type_active') {
+      ctx.onStreamChunk?.(`⌨️ Langkah ${step}/${maxSteps}: Mengetik "${decision.text}"...`);
+      const res = await typeInActiveWindow(decision.text, decision.enter === true, snap.hwnd);
+      stepHistory.push(`Langkah ${step}: ketik langsung "${decision.text}" (${res.success ? 'ok' : 'gagal'})`);
+      await new Promise((r) => setTimeout(r, 800));
     } else if (decision.tool === 'scroll') {
       ctx.onStreamChunk?.(`🖱️ Langkah ${step}/${maxSteps}: Scroll ${decision.direction}...`);
       const res = await scrollScreen(decision.direction, decision.speed || 'normal');
@@ -3049,10 +3293,29 @@ async function executeAutonomousScreenAgent(
       if (decision.key === 'back' || decision.key === 'forward' || decision.key === 'refresh') {
         await browserNavigate(decision.key);
       } else {
-        await pressKeyOnScreen(decision.key);
+        await pressKeyOnScreen(decision.key as ScreenKeyAction, snap.hwnd);
       }
       stepHistory.push(`Langkah ${step}: tombol ${decision.key}`);
       await new Promise((r) => setTimeout(r, 800));
+    } else if (decision.tool === 'focus_app') {
+      ctx.onStreamChunk?.(`🪟 Langkah ${step}/${maxSteps}: Pindah ke ${decision.app}...`);
+      const res = await focusWindow(decision.app);
+      stepHistory.push(`Langkah ${step}: fokus "${decision.app}" (${res.success ? 'ok' : 'gagal'})`);
+      await new Promise((r) => setTimeout(r, 900));
+    } else if (decision.tool === 'close_window') {
+      ctx.onStreamChunk?.(
+        `❎ Langkah ${step}/${maxSteps}: Menutup ${decision.target || 'jendela aktif'}...`
+      );
+      const res = await closeWindowOrApp(decision.target);
+      stepHistory.push(
+        `Langkah ${step}: tutup "${decision.target || 'aktif'}" (${res.success ? 'ok' : 'gagal'})`
+      );
+      await new Promise((r) => setTimeout(r, 900));
+    } else if (decision.tool === 'window_state') {
+      ctx.onStreamChunk?.(`🪟 Langkah ${step}/${maxSteps}: Mengatur jendela (${decision.op})...`);
+      const res = await manageWindowState(decision.op, decision.target);
+      stepHistory.push(`Langkah ${step}: window_state ${decision.op} (${res.success ? 'ok' : 'gagal'})`);
+      await new Promise((r) => setTimeout(r, 700));
     } else if (decision.tool === 'open_url') {
       ctx.onStreamChunk?.(`🌐 Langkah ${step}/${maxSteps}: Buka ${decision.url}...`);
       await openUrl(decision.url);
@@ -3083,7 +3346,7 @@ async function executePlannedAiAction(
   ctx: SkillRunContext
 ): Promise<{ reply: string; toolsExecuted: ToolEvent[] }> {
   const ollamaUrl = req.ollamaUrl || 'http://127.0.0.1:11434';
-  const ollamaModel = req.ollamaModel || 'qwen2.5:3b';
+  const ollamaModel = req.ollamaModel || DEFAULT_OLLAMA_MODEL;
 
   if (plan.action === 'chat') {
     const history: LocalChatMessage[] =
@@ -3092,6 +3355,24 @@ async function executePlannedAiAction(
         : [{ role: 'user', content: rawText }];
     const chatRes = await streamLocalChat(ollamaUrl, ollamaModel, history, ctx.onStreamChunk);
     return { reply: chatRes.reply, toolsExecuted: [] };
+  }
+
+  if (plan.action === 'sequence') {
+    const allTools: ToolEvent[] = [];
+    const replies: string[] = [];
+    for (let i = 0; i < Math.min(plan.steps.length, 5); i++) {
+      const subStep = plan.steps[i];
+      ctx.onStreamChunk?.(`⚙️ Langkah ${i + 1}/${Math.min(plan.steps.length, 5)}...`);
+      const stepRes = await executePlannedAiAction(subStep, rawText, req, ctx);
+      allTools.push(...stepRes.toolsExecuted);
+      if (stepRes.reply) replies.push(stepRes.reply);
+      if (i < plan.steps.length - 1) {
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+    const combinedReply = replies.join('\n');
+    ctx.onStreamChunk?.(combinedReply);
+    return { reply: combinedReply, toolsExecuted: allTools };
   }
 
   let toolName: string = plan.action;
@@ -3151,8 +3432,9 @@ async function executePlannedAiAction(
     case 'screen_click': {
       pendingSlot = null;
       toolName = 'click_on_screen';
-      args = { target: plan.target };
-      res = await executeClickOnScreen(plan.target, ctx);
+      const clickType = plan.click_type || 'left';
+      args = { target: plan.target, click_type: clickType };
+      res = await executeClickOnScreen(plan.target, ctx, clickType);
       break;
     }
     case 'screen_read': {
@@ -3171,14 +3453,101 @@ async function executePlannedAiAction(
     }
     case 'browser_nav': {
       pendingSlot = null;
-      if (plan.nav === 'close_tab' || plan.nav === 'new_tab') {
-        toolName = 'press_key';
-        args = { key: plan.nav };
-        res = await pressKeyOnScreen(plan.nav);
-      } else {
+      if (plan.nav === 'back' || plan.nav === 'forward' || plan.nav === 'refresh') {
         toolName = 'browser_navigate';
         args = { action: plan.nav };
         res = await browserNavigate(plan.nav);
+      } else {
+        toolName = 'press_key';
+        args = { key: plan.nav };
+        res = await pressKeyOnScreen(plan.nav as ScreenKeyAction);
+      }
+      break;
+    }
+    case 'window_control': {
+      pendingSlot = null;
+      toolName = 'window_control';
+      args = { op: plan.op, ...(plan.target ? { target: plan.target } : {}) };
+      if (plan.op === 'close_active') {
+        res = await closeWindowOrApp();
+      } else if (plan.op === 'close_app') {
+        res = await closeWindowOrApp(plan.target);
+      } else if (plan.op === 'focus_app') {
+        res = await focusWindow(plan.target || '');
+      } else if (plan.op === 'list_windows') {
+        const wins = await listOpenWindows();
+        if (wins.length === 0) {
+          res = { success: true, output: 'Belum ada jendela aplikasi lain yang terbuka Bos.' };
+        } else {
+          const lines = wins
+            .slice(0, 12)
+            .map(
+              (w, i) =>
+                `${i + 1}. **${w.processName || 'app'}**${w.isMinimized ? ' (minimized)' : ''} — ${w.windowTitle.slice(0, 60)}`
+            );
+          res = {
+            success: true,
+            output: `Aplikasi yang lagi terbuka (${wins.length}):\n${lines.join('\n')}`,
+          };
+        }
+      } else {
+        res = await manageWindowState(plan.op, plan.target);
+      }
+      break;
+    }
+    case 'keyboard': {
+      pendingSlot = null;
+      if (plan.type_text) {
+        toolName = 'type_active';
+        args = { text: plan.type_text, enter: Boolean(plan.enter) };
+        res = await typeInActiveWindow(plan.type_text, Boolean(plan.enter));
+      } else if (plan.key) {
+        toolName = 'press_key';
+        args = { key: plan.key };
+        res = await pressKeyOnScreen(plan.key as ScreenKeyAction);
+      } else {
+        res = { success: false, output: 'Tidak ada tombol atau teks yang diberikan Bos.' };
+      }
+      break;
+    }
+    case 'system_control': {
+      pendingSlot = null;
+      toolName = 'system_control';
+      args = { op: plan.op };
+      switch (plan.op) {
+        case 'volume_up':
+          res = await mediaControl('volume_up');
+          break;
+        case 'volume_down':
+          res = await mediaControl('volume_down');
+          break;
+        case 'mute':
+          res = await mediaControl('mute');
+          break;
+        case 'play_pause':
+          res = await mediaControl('play_pause');
+          break;
+        case 'media_next':
+          res = await mediaControl('next');
+          break;
+        case 'media_prev':
+          res = await mediaControl('previous');
+          break;
+        case 'brightness_up':
+          res = await setSystemBrightness('up');
+          break;
+        case 'brightness_down':
+          res = await setSystemBrightness('down');
+          break;
+        case 'screenshot':
+          res = await saveScreenshotToPictures();
+          break;
+        case 'lock_pc':
+          res = await lockWorkstation();
+          break;
+        case 'system_stats':
+          res = await getSystemStats();
+          break;
       }
       break;
     }
@@ -3186,7 +3555,15 @@ async function executePlannedAiAction(
       pendingSlot = null;
       const targetRaw = plan.target.trim();
       const targetLow = targetRaw.toLowerCase();
-      if (WEB_SHORTCUTS[targetLow]) {
+      const isFolderKeyword =
+        /^(downloads|download|unduhan|documents|document|dokumen|desktop|pictures|gambar|foto|music|musik|videos|video)$/.test(
+          targetLow
+        ) || /^[a-z]:\\?$/i.test(targetRaw);
+      if (isFolderKeyword) {
+        toolName = 'open_folder';
+        args = { folder: targetRaw };
+        res = await openFolder(targetRaw);
+      } else if (WEB_SHORTCUTS[targetLow]) {
         const url = WEB_SHORTCUTS[targetLow];
         toolName = 'open_url';
         args = { url };
@@ -3325,16 +3702,25 @@ export async function runSkillBotOnly(
     return { reply, toolsExecuted: isPureChat ? [] : [event] };
   }
 
-  // Step B: AI-First Router (Ollama brain understands rephrased Indonesian & active window context)
+  // Step B: AI-First Router (Ollama brain understands rephrased Indonesian & open-windows context)
   if (req.enableLocalAiChat) {
-    const activeWin = await getActiveWindowBrief();
+    const openWins = await listOpenWindows();
+    const topOpen = openWins.find((w) => !w.isMinimized);
+    const activeWin = topOpen
+      ? {
+          hwnd: topOpen.hwnd,
+          processName: topOpen.processName,
+          windowTitle: topOpen.windowTitle,
+          isBrowser: topOpen.isBrowser,
+        }
+      : await getActiveWindowBrief();
     const activeUrl =
       lastScreenSnapshot && activeWin.hwnd > 0 && lastScreenSnapshot.hwnd === activeWin.hwnd
         ? lastScreenSnapshot.url
         : '';
     const plan = await planActionWithOllama(
       req.ollamaUrl || 'http://127.0.0.1:11434',
-      req.ollamaModel || 'qwen2.5:3b',
+      req.ollamaModel || DEFAULT_OLLAMA_MODEL,
       {
         userText,
         history: req.history,
@@ -3344,6 +3730,12 @@ export async function runSkillBotOnly(
           url: activeUrl,
           isBrowser: activeWin.isBrowser,
         },
+        openWindows: openWins.map((w) => ({
+          processName: w.processName,
+          windowTitle: w.windowTitle,
+          isMinimized: w.isMinimized,
+          isBrowser: w.isBrowser,
+        })),
         activeGoal,
         lastWebQuery,
       }
@@ -3380,7 +3772,7 @@ export async function runSkillBotOnly(
           : [{ role: 'user', content: userText }];
       const chatRes = await streamLocalChat(
         req.ollamaUrl || 'http://127.0.0.1:11434',
-        req.ollamaModel || 'qwen2.5:3b',
+        req.ollamaModel || DEFAULT_OLLAMA_MODEL,
         history,
         onStreamChunk
       );

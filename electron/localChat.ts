@@ -16,6 +16,8 @@ export async function checkLocalOllama(baseUrl: string): Promise<boolean> {
   }
 }
 
+export const DEFAULT_OLLAMA_MODEL = 'qwen2.5:7b';
+
 export async function listLocalOllamaTextModels(baseUrl: string): Promise<string[]> {
   try {
     const clean = baseUrl.replace(/\/+$/, '');
@@ -30,6 +32,60 @@ export async function listLocalOllamaTextModels(baseUrl: string): Promise<string
   }
 }
 
+export async function pullLocalOllamaModel(
+  baseUrl: string,
+  modelName: string,
+  onProgress?: (progress: { status: string; percent?: number }) => void
+): Promise<{ success: boolean; error?: string }> {
+  const clean = baseUrl.replace(/\/+$/, '');
+  const target = modelName.trim() || DEFAULT_OLLAMA_MODEL;
+  try {
+    const res = await fetch(`${clean}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: target, stream: true }),
+    });
+    if (!res.ok || !res.body) {
+      return { success: false, error: `Ollama mengembalikan status ${res.status}` };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const parsed = JSON.parse(trimmed) as {
+            status?: string;
+            total?: number;
+            completed?: number;
+            error?: string;
+          };
+          if (parsed.error) {
+            return { success: false, error: parsed.error };
+          }
+          const percent =
+            parsed.total && parsed.total > 0 && typeof parsed.completed === 'number'
+              ? Math.min(100, Math.round((parsed.completed / parsed.total) * 100))
+              : undefined;
+          onProgress?.({ status: parsed.status || 'Mengunduh...', percent });
+        } catch {
+          // ignore partial JSON line
+        }
+      }
+    }
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function streamLocalChat(
   baseUrl: string,
   model: string,
@@ -37,7 +93,7 @@ export async function streamLocalChat(
   onStreamChunk?: (fullText: string) => void
 ): Promise<{ reply: string; usedOllama: boolean }> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const messages: LocalChatMessage[] = [
     { role: 'system', content: ULTRON_CHAT_PROMPT },
@@ -55,7 +111,7 @@ export async function streamLocalChat(
         options: { num_ctx: 2048, num_predict: 160 },
         messages,
       }),
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(60000),
     });
 
     if (!res.ok || !res.body) {
@@ -125,7 +181,7 @@ export async function summarizeWebResearch(
   mode: 'listing' | 'research' = 'research'
 ): Promise<{ reply: string; usedOllama: boolean }> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const sourceContext = digests
     .slice(0, 3)
@@ -236,7 +292,7 @@ export async function analyzeScreenWithOllama(
   onStreamChunk?: (fullText: string) => void
 ): Promise<{ reply: string; usedOllama: boolean }> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const linksText =
     screenLinks.length > 0
@@ -343,7 +399,7 @@ export async function answerComparisonWithOllama(
   onStreamChunk?: (fullText: string) => void
 ): Promise<{ reply: string; usedOllama: boolean }> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const sourceContext = params.digests
     .slice(0, 3)
@@ -439,6 +495,80 @@ ${sourceContext || '(Data web terbatas)'}`,
   }
 }
 
+export const ALLOWED_SCREEN_KEYS = new Set([
+  'enter',
+  'escape',
+  'tab',
+  'backspace',
+  'delete',
+  'space',
+  'up',
+  'down',
+  'left',
+  'right',
+  'page_down',
+  'page_up',
+  'home',
+  'end',
+  'close_tab',
+  'new_tab',
+  'next_tab',
+  'prev_tab',
+  'reopen_tab',
+  'address_bar',
+  'copy',
+  'paste',
+  'cut',
+  'save',
+  'undo',
+  'redo',
+  'select_all',
+  'find',
+  'print',
+  'close_window',
+  'switch_window',
+  'zoom_in',
+  'zoom_out',
+  'zoom_reset',
+  'fullscreen',
+]);
+
+export type WindowControlOp =
+  | 'close_active'
+  | 'close_app'
+  | 'focus_app'
+  | 'minimize'
+  | 'maximize'
+  | 'restore'
+  | 'snap_left'
+  | 'snap_right'
+  | 'show_desktop'
+  | 'list_windows';
+
+export type SystemControlOp =
+  | 'volume_up'
+  | 'volume_down'
+  | 'mute'
+  | 'play_pause'
+  | 'media_next'
+  | 'media_prev'
+  | 'brightness_up'
+  | 'brightness_down'
+  | 'screenshot'
+  | 'lock_pc'
+  | 'system_stats';
+
+export type BrowserNavOp =
+  | 'back'
+  | 'forward'
+  | 'refresh'
+  | 'close_tab'
+  | 'new_tab'
+  | 'next_tab'
+  | 'prev_tab'
+  | 'reopen_tab'
+  | 'address_bar';
+
 export type AiPlannedAction =
   | { action: 'web_listing'; query: string; open_browser?: boolean }
   | { action: 'web_research'; query: string; open_browser?: boolean }
@@ -450,37 +580,24 @@ export type AiPlannedAction =
       filters?: Array<{ field: string; value: string }>;
       submit?: boolean;
     }
-  | { action: 'screen_click'; target: string }
+  | { action: 'screen_click'; target: string; click_type?: 'left' | 'double' | 'right' }
   | { action: 'screen_read'; question: string }
   | { action: 'screen_scroll'; direction: 'up' | 'down'; speed?: 'slow' | 'normal' | 'fast' }
-  | { action: 'browser_nav'; nav: 'back' | 'forward' | 'refresh' | 'close_tab' | 'new_tab' }
+  | { action: 'browser_nav'; nav: BrowserNavOp }
+  | { action: 'window_control'; op: WindowControlOp; target?: string }
+  | { action: 'keyboard'; key?: string; type_text?: string; enter?: boolean }
+  | { action: 'system_control'; op: SystemControlOp }
   | { action: 'open_target'; target: string }
   | { action: 'play_music'; query: string; platform?: 'youtube' | 'spotify' }
   | { action: 'search_file'; query: string }
   | { action: 'screen_agent'; goal: string }
+  | { action: 'sequence'; steps: AiPlannedAction[] }
   | { action: 'chat' };
 
-export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
-  if (!rawContent || typeof rawContent !== 'string') return null;
-  let cleaned = rawContent.trim();
-  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch?.[1]) {
-    cleaned = fenceMatch[1].trim();
-  }
-  const firstBrace = cleaned.indexOf('{');
-  const lastBrace = cleaned.lastIndexOf('}');
-  if (firstBrace < 0 || lastBrace <= firstBrace) return null;
-  cleaned = cleaned.slice(firstBrace, lastBrace + 1);
-
-  let parsed: Record<string, unknown>;
-  try {
-    const obj = JSON.parse(cleaned);
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-    parsed = obj as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-
+function parseActionObject(
+  parsed: Record<string, unknown>,
+  allowSequence = true
+): AiPlannedAction | null {
   const action = typeof parsed.action === 'string' ? parsed.action.trim().toLowerCase() : '';
   const asStr = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -534,7 +651,10 @@ export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
     case 'screen_click': {
       const target = asStr(parsed.target);
       if (!target) return null;
-      return { action: 'screen_click', target };
+      const rawCt = asStr(parsed.click_type).toLowerCase();
+      const click_type: 'left' | 'double' | 'right' =
+        rawCt === 'double' ? 'double' : rawCt === 'right' ? 'right' : 'left';
+      return { action: 'screen_click', target, click_type };
     }
     case 'screen_read': {
       const question = asStr(parsed.question) || 'Jelaskan isi layar saat ini';
@@ -549,9 +669,74 @@ export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
     }
     case 'browser_nav': {
       const navRaw = asStr(parsed.nav).toLowerCase();
-      const allowed = ['back', 'forward', 'refresh', 'close_tab', 'new_tab'] as const;
-      if (!allowed.includes(navRaw as (typeof allowed)[number])) return null;
-      return { action: 'browser_nav', nav: navRaw as (typeof allowed)[number] };
+      const allowed: BrowserNavOp[] = [
+        'back',
+        'forward',
+        'refresh',
+        'close_tab',
+        'new_tab',
+        'next_tab',
+        'prev_tab',
+        'reopen_tab',
+        'address_bar',
+      ];
+      if (!allowed.includes(navRaw as BrowserNavOp)) return null;
+      return { action: 'browser_nav', nav: navRaw as BrowserNavOp };
+    }
+    case 'window_control': {
+      const opRaw = asStr(parsed.op).toLowerCase();
+      const allowed: WindowControlOp[] = [
+        'close_active',
+        'close_app',
+        'focus_app',
+        'minimize',
+        'maximize',
+        'restore',
+        'snap_left',
+        'snap_right',
+        'show_desktop',
+        'list_windows',
+      ];
+      if (!allowed.includes(opRaw as WindowControlOp)) return null;
+      const target = asStr(parsed.target);
+      return {
+        action: 'window_control',
+        op: opRaw as WindowControlOp,
+        ...(target ? { target } : {}),
+      };
+    }
+    case 'keyboard': {
+      const keyRaw = asStr(parsed.key).toLowerCase();
+      const typeText = asStr(parsed.type_text);
+      if (typeText) {
+        return {
+          action: 'keyboard',
+          type_text: typeText,
+          enter: typeof parsed.enter === 'boolean' ? parsed.enter : false,
+        };
+      }
+      if (keyRaw && ALLOWED_SCREEN_KEYS.has(keyRaw)) {
+        return { action: 'keyboard', key: keyRaw };
+      }
+      return null;
+    }
+    case 'system_control': {
+      const opRaw = asStr(parsed.op).toLowerCase();
+      const allowed: SystemControlOp[] = [
+        'volume_up',
+        'volume_down',
+        'mute',
+        'play_pause',
+        'media_next',
+        'media_prev',
+        'brightness_up',
+        'brightness_down',
+        'screenshot',
+        'lock_pc',
+        'system_stats',
+      ];
+      if (!allowed.includes(opRaw as SystemControlOp)) return null;
+      return { action: 'system_control', op: opRaw as SystemControlOp };
     }
     case 'open_target': {
       const target = asStr(parsed.target);
@@ -574,11 +759,48 @@ export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
       if (!goal) return null;
       return { action: 'screen_agent', goal };
     }
+    case 'sequence': {
+      if (!allowSequence || !Array.isArray(parsed.steps)) return null;
+      const steps: AiPlannedAction[] = [];
+      for (const rawStep of parsed.steps.slice(0, 5)) {
+        if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue;
+        const parsedStep = parseActionObject(rawStep as Record<string, unknown>, false);
+        if (parsedStep && parsedStep.action !== 'chat' && parsedStep.action !== 'sequence') {
+          steps.push(parsedStep);
+        }
+      }
+      if (steps.length === 0) return null;
+      return { action: 'sequence', steps };
+    }
     case 'chat':
       return { action: 'chat' };
     default:
       return null;
   }
+}
+
+export function parseAiActionPlan(rawContent: string): AiPlannedAction | null {
+  if (!rawContent || typeof rawContent !== 'string') return null;
+  let cleaned = rawContent.trim();
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) {
+    cleaned = fenceMatch[1].trim();
+  }
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+  cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+
+  let parsed: Record<string, unknown>;
+  try {
+    const obj = JSON.parse(cleaned);
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    parsed = obj as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  return parseActionObject(parsed, true);
 }
 
 export async function planActionWithOllama(
@@ -593,6 +815,12 @@ export async function planActionWithOllama(
       url?: string;
       isBrowser?: boolean;
     };
+    openWindows?: Array<{
+      processName: string;
+      windowTitle: string;
+      isMinimized?: boolean;
+      isBrowser?: boolean;
+    }>;
     activeGoal?: {
       topic: string;
       candidates: string[];
@@ -602,52 +830,72 @@ export async function planActionWithOllama(
   }
 ): Promise<AiPlannedAction | null> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const winLine = params.activeWindow?.windowTitle
     ? `${params.activeWindow.processName || 'app'} — "${params.activeWindow.windowTitle}"${params.activeWindow.url ? ` (URL: ${params.activeWindow.url})` : ''}`
     : 'Tidak ada jendela non-ULTRON aktif';
+  const openWinsLine =
+    params.openWindows && params.openWindows.length > 0
+      ? params.openWindows
+          .slice(0, 12)
+          .map(
+            (w, i) =>
+              `${i + 1}. ${w.processName || 'app'}${w.isMinimized ? ' [minimized]' : ''}${w.isBrowser ? ' [browser]' : ''} — "${w.windowTitle.slice(0, 60)}"`
+          )
+          .join('\n')
+      : '(tidak ada jendela terbuka terdeteksi)';
   const goalLine = params.activeGoal?.topic
     ? `Topik: "${params.activeGoal.topic}" | Kandidat: ${params.activeGoal.candidates.slice(0, 6).join(', ') || '-'} | Preferensi: ${params.activeGoal.userPreferences.join('; ') || '-'}`
     : params.lastWebQuery
       ? `Pencarian terakhir: "${params.lastWebQuery}"`
       : 'Belum ada misi aktif';
 
-  const systemPrompt = `Kamu adalah AI Router (otak pengambil keputusan) untuk ULTRON di PC Windows.
-Tugas: Pahami maksud kalimat Bos (walau bahasanya santai, dibalik, atau beda kata kunci) lalu keluarkan TEPAT 1 objek JSON.
+  const systemPrompt = `Kamu adalah AI Router (otak pengambil keputusan penuh kontrol PC Windows) untuk ULTRON.
+Tugas: Pahami maksud kalimat Bos (walau bahasanya santai, dibalik, singkat, typo, atau beda kata kunci) lalu keluarkan TEPAT 1 objek JSON.
 
 Daftar action yang valid:
-1. {"action":"web_listing","query":"...","open_browser":true} -> Bos mencari penawaran/iklan/jual/sewa nyata (tanah, rumah, kos, mobil bekas, barang + ukuran/kota/harga). WAJIB tulis ulang query jadi bentuk jual/sewa nyata (contoh: "jual tanah 100 m2 di semarang harga"), BUKAN artikel pengertian!
-2. {"action":"web_research","query":"...","open_browser":true} -> Bos mencari rekomendasi/ulasan/opsi terbaik A,B,C,D (hotel terbaik, mobil SUV 2026, laptop editing, tempat makan).
-3. {"action":"web_compare","query":"..."} -> Bos membandingkan opsi, tanya "lebih boros/murah/bagus mana", atau minta telusuri detail salah satu kandidat di misi aktif.
-4. {"action":"screen_fill","open_site":"...","query":"...","filters":[{"field":"lokasi","value":"semarang"}],"submit":true} -> Bos ingin mengetik/mencari/memilih filter di website yang SEDANG TERBUKA di browser (atau minta buka situs tertentu lalu cari/filter). "open_site" opsional.
-5. {"action":"screen_click","target":"..."} -> Bos ingin mengklik tombol/link/item yang tampak di layar.
-6. {"action":"screen_read","question":"..."} -> Bos meminta baca/jelaskan/cek isi layar sekarang.
-7. {"action":"screen_scroll","direction":"down"|"up","speed":"slow"|"normal"|"fast"} -> Bos minta scroll/gulir/geser layar.
-8. {"action":"browser_nav","nav":"back"|"forward"|"refresh"|"close_tab"|"new_tab"} -> Navigasi tab/halaman browser.
-9. {"action":"open_target","target":"..."} -> Membuka aplikasi Windows atau website tertentu.
-10. {"action":"play_music","query":"...","platform":"youtube"|"spotify"} -> Memutar lagu/musik.
-11. {"action":"search_file","query":"..."} -> Mencari file/dokumen lokal di komputer.
-12. {"action":"screen_agent","goal":"..."} -> Tugas kontrol PC/layar berantai atau kompleks yang butuh beberapa langkah klik/ketik/scroll berulang di layar (misal "buka notepad lalu ketik...", "cari di layar terus pilih yang paling murah dan buka", "kerjakan di layar...").
-13. {"action":"chat"} -> Sapaan santai, obrolan umum, atau pertanyaan pengetahuan umum (misal "apa itu tanah aluvial?", "pengertian inflasi").
+1. {"action":"window_control","op":"close_active"|"close_app"|"focus_app"|"minimize"|"maximize"|"restore"|"snap_left"|"snap_right"|"show_desktop"|"list_windows","target":"..."} -> Kontrol jendela/aplikasi (keluar/tutup browser atau app tertentu, tutup jendela ini, pindah/fokus app yang sudah terbuka, minimize/maximize, split kiri/kanan, balik ke desktop, daftar app terbuka).
+2. {"action":"keyboard","key":"..."} ATAU {"action":"keyboard","type_text":"...","enter":false} -> Tekan tombol/shortcut (copy, paste, cut, save, undo, redo, select_all, find, print, enter, escape, tab, backspace, delete, space, up, down, left, right, page_down, page_up, home, end, close_window, switch_window, zoom_in, zoom_out, zoom_reset, fullscreen) ATAU ketik teks langsung di kursor aplikasi aktif.
+3. {"action":"browser_nav","nav":"back"|"forward"|"refresh"|"close_tab"|"new_tab"|"next_tab"|"prev_tab"|"reopen_tab"|"address_bar"} -> Navigasi tab/halaman browser.
+4. {"action":"system_control","op":"volume_up"|"volume_down"|"mute"|"play_pause"|"media_next"|"media_prev"|"brightness_up"|"brightness_down"|"screenshot"|"lock_pc"|"system_stats"} -> Volume, media, kecerahan layar, screenshot, kunci layar, cek RAM/CPU.
+5. {"action":"open_target","target":"..."} -> Membuka aplikasi Windows baru, folder umum (downloads, documents, desktop, pictures, music, videos, C:, D:), atau website tertentu.
+6. {"action":"screen_click","target":"...","click_type":"left"|"double"|"right"} -> Klik elemen/tombol/tab/menu/file/link yang tampak di layar (pakai "double" untuk buka file/folder, "right" untuk klik kanan).
+7. {"action":"screen_fill","open_site":"...","query":"...","filters":[{"field":"lokasi","value":"semarang"}],"submit":true} -> Ketik/cari/pilih filter di website yang sedang terbuka di browser (atau buka situs lalu cari).
+8. {"action":"screen_read","question":"..."} -> Baca/jelaskan/cek isi layar sekarang.
+9. {"action":"screen_scroll","direction":"down"|"up","speed":"slow"|"normal"|"fast"} -> Scroll/gulir/geser layar.
+10. {"action":"web_listing","query":"...","open_browser":true} -> Cari penawaran/jual/sewa nyata (tanah, rumah, kos, mobil bekas, barang + ukuran/kota/harga). WAJIB tulis query jual/sewa nyata.
+11. {"action":"web_research","query":"...","open_browser":true} -> Cari rekomendasi/ulasan/opsi terbaik A,B,C,D.
+12. {"action":"web_compare","query":"..."} -> Bandingkan opsi atau telusuri detail salah satu kandidat di misi aktif.
+13. {"action":"play_music","query":"...","platform":"youtube"|"spotify"} -> Putar lagu/musik.
+14. {"action":"search_file","query":"..."} -> Cari file/dokumen lokal di PC.
+15. {"action":"screen_agent","goal":"..."} -> Tugas layar kompleks berantai yang butuh melihat elemen layar & klik/ketik berulang (misal "buka notepad lalu ketik daftar belanja", "pilih hasil termurah di layar").
+16. {"action":"sequence","steps":[{...},{...}]} -> Perintah gabungan 2-5 langkah jelas (misal "keluar dari browser terus buka excel", "pindah ke word lalu simpan").
+17. {"action":"chat"} -> Sapaan santai, obrolan umum, atau pertanyaan pengetahuan umum.
 
 Aturan wajib:
-- SELALU gunakan kata kunci topik asli dari pesan Bos dalam Bahasa Indonesia (JANGAN menerjemahkan ke bahasa lain, dan DILARANG mengarang kata/topik baru yang tidak disebut Bos).
-- Jika pesan Bos singkat/ambigu tapi masih ada "Misi aktif", hubungkan dengan Misi aktif tersebut.
+- PRIORITAS KONTROL PC: Jika Bos memberi perintah kontrol PC/jendela/aplikasi/keyboard/sistem (seperti "keluar dari browser", "tutup chrome", "pindah ke excel", "simpan", "balik ke desktop"), WAJIB jalankan perintah kontrol tersebut walau masih ada "Misi aktif"!
+- Jika Bos minta pindah/buka aplikasi yang SUDAH ADA di "Daftar jendela terbuka", gunakan window_control op="focus_app" daripada open_target.
+- Jika Bos memberi 2 perintah berurutan yang jelas, gunakan action "sequence".
+- SELALU gunakan kata kunci topik asli dari pesan Bos dalam Bahasa Indonesia.
 
 Contoh:
-- "eh cariin kavling seratus meteran daerah semarang" -> {"action":"web_listing","query":"jual tanah kavling 100 m2 semarang harga","open_browser":true}
+- "keluar dari browser" / "tutup browsernya" -> {"action":"window_control","op":"close_app","target":"browser"}
+- "tutup aja jendela ini" / "close" -> {"action":"window_control","op":"close_active"}
+- "pindah ke excel" -> {"action":"window_control","op":"focus_app","target":"excel"}
+- "balik ke desktop" -> {"action":"window_control","op":"show_desktop"}
+- "aplikasi apa aja yang lagi kebuka?" -> {"action":"window_control","op":"list_windows"}
+- "simpan filenya" -> {"action":"keyboard","key":"save"}
+- "ketik halo bos selamat pagi" -> {"action":"keyboard","type_text":"halo bos selamat pagi","enter":false}
+- "keluar dari browser terus buka notepad" -> {"action":"sequence","steps":[{"action":"window_control","op":"close_app","target":"browser"},{"action":"open_target","target":"notepad"}]}
+- "pindah ke word lalu simpan" -> {"action":"sequence","steps":[{"action":"window_control","op":"focus_app","target":"word"},{"action":"keyboard","key":"save"}]}
+- "klik dua kali folder laporan" -> {"action":"screen_click","target":"laporan","click_type":"double"}
+- "buka folder downloads" -> {"action":"open_target","target":"downloads"}
+- "besarin volume" -> {"action":"system_control","op":"volume_up"}
 - "cari tanah 100 meter persegi di semarang" -> {"action":"web_listing","query":"jual tanah 100 m2 di semarang harga","open_browser":true}
 - "rekomendasi mobil suv keluarga 2026 dong" -> {"action":"web_research","query":"rekomendasi mobil suv keluarga terbaik 2026","open_browser":true}
-- "lebih irit mana yang A sama B?" -> {"action":"web_compare","query":"perbandingan konsumsi bbm opsi A vs opsi B"}
-- "telusuri honda crv" -> {"action":"web_compare","query":"detail lengkap harga kelebihan kekurangan honda crv"}
-- (Browser lagi buka Mobil123) "coba liat toyota daerah semarang dong" -> {"action":"screen_fill","query":"toyota","filters":[{"field":"lokasi","value":"semarang"}],"submit":true}
-- "buka tokopedia lalu cari monitor 27 inch" -> {"action":"screen_fill","open_site":"tokopedia","query":"monitor 27 inch","submit":true}
 - "buka notepad lalu ketik daftar belanja" -> {"action":"screen_agent","goal":"buka notepad lalu ketik daftar belanja"}
-- "pencet yang hotel nomor satu di layar" -> {"action":"screen_click","target":"hotel"}
-- "apa sih yang tampil di layar ini?" -> {"action":"screen_read","question":"Apa yang tampil di layar ini?"}
 - "lagi pengen dengerin lagu tulus" -> {"action":"play_music","query":"tulus","platform":"youtube"}
-- "cariin file excel laporan bulan lalu" -> {"action":"search_file","query":"laporan"}
 - "apa itu tanah aluvial?" -> {"action":"chat"}
 
 Hanya keluarkan JSON valid tanpa teks tambahan.`;
@@ -658,6 +906,8 @@ Hanya keluarkan JSON valid tanpa teks tambahan.`;
     .join('\n');
 
   const userPrompt = `Jendela aktif: ${winLine}
+Daftar jendela terbuka saat ini:
+${openWinsLine}
 Misi aktif: ${goalLine}
 ${recentHist ? `Obrolan terakhir:\n${recentHist}\n` : ''}Pesan Bos sekarang: "${params.userText}"`;
 
@@ -672,15 +922,15 @@ ${recentHist ? `Obrolan terakhir:\n${recentHist}\n` : ''}Pesan Bos sekarang: "${
         keep_alive: '15m',
         options: {
           temperature: 0,
-          num_ctx: 3072,
-          num_predict: 180,
+          num_ctx: 4096,
+          num_predict: 260,
         },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(22000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { message?: { content?: string } };
@@ -692,14 +942,25 @@ ${recentHist ? `Obrolan terakhir:\n${recentHist}\n` : ''}Pesan Bos sekarang: "${
 }
 
 export type AgentStepAction =
-  | { tool: 'click'; id: number; reason?: string }
+  | { tool: 'click'; id: number; click_type?: 'left' | 'double' | 'right'; reason?: string }
   | { tool: 'type'; id: number; text: string; enter?: boolean; reason?: string }
+  | { tool: 'type_active'; text: string; enter?: boolean; reason?: string }
   | { tool: 'scroll'; direction: 'up' | 'down'; speed?: 'slow' | 'normal' | 'fast'; reason?: string }
-  | { tool: 'key'; key: 'enter' | 'escape' | 'tab' | 'back' | 'forward' | 'refresh'; reason?: string }
+  | { tool: 'key'; key: string; reason?: string }
+  | { tool: 'focus_app'; app: string; reason?: string }
+  | { tool: 'close_window'; target?: string; reason?: string }
+  | {
+      tool: 'window_state';
+      op: 'minimize' | 'maximize' | 'restore' | 'show_desktop';
+      target?: string;
+      reason?: string;
+    }
   | { tool: 'open_url'; url: string; reason?: string }
   | { tool: 'open_app'; app: string; reason?: string }
   | { tool: 'wait'; ms?: number; reason?: string }
   | { tool: 'done'; summary: string };
+
+const AGENT_NAV_KEYS = new Set(['back', 'forward', 'refresh']);
 
 export function parseAgentStepAction(rawContent: string): AgentStepAction | null {
   if (!rawContent || typeof rawContent !== 'string') return null;
@@ -728,7 +989,10 @@ export function parseAgentStepAction(rawContent: string): AgentStepAction | null
     case 'click': {
       const id = asInt(parsed.id);
       if (!Number.isFinite(id) || id < 1) return null;
-      return { tool: 'click', id, reason: asStr(parsed.reason) || undefined };
+      const rawCt = asStr(parsed.click_type).toLowerCase();
+      const click_type: 'left' | 'double' | 'right' =
+        rawCt === 'double' ? 'double' : rawCt === 'right' ? 'right' : 'left';
+      return { tool: 'click', id, click_type, reason: asStr(parsed.reason) || undefined };
     }
     case 'type': {
       const id = asInt(parsed.id);
@@ -742,6 +1006,16 @@ export function parseAgentStepAction(rawContent: string): AgentStepAction | null
         reason: asStr(parsed.reason) || undefined,
       };
     }
+    case 'type_active': {
+      const text = asStr(parsed.text);
+      if (!text) return null;
+      return {
+        tool: 'type_active',
+        text,
+        enter: typeof parsed.enter === 'boolean' ? parsed.enter : false,
+        reason: asStr(parsed.reason) || undefined,
+      };
+    }
     case 'scroll': {
       const direction = asStr(parsed.direction).toLowerCase() === 'up' ? 'up' : 'down';
       const sp = asStr(parsed.speed).toLowerCase();
@@ -751,11 +1025,35 @@ export function parseAgentStepAction(rawContent: string): AgentStepAction | null
     }
     case 'key': {
       const k = asStr(parsed.key).toLowerCase();
-      const allowed = ['enter', 'escape', 'tab', 'back', 'forward', 'refresh'] as const;
-      if (!allowed.includes(k as (typeof allowed)[number])) return null;
+      if (!ALLOWED_SCREEN_KEYS.has(k) && !AGENT_NAV_KEYS.has(k)) return null;
       return {
         tool: 'key',
-        key: k as (typeof allowed)[number],
+        key: k,
+        reason: asStr(parsed.reason) || undefined,
+      };
+    }
+    case 'focus_app': {
+      const app = asStr(parsed.app);
+      if (!app) return null;
+      return { tool: 'focus_app', app, reason: asStr(parsed.reason) || undefined };
+    }
+    case 'close_window': {
+      const target = asStr(parsed.target);
+      return {
+        tool: 'close_window',
+        ...(target ? { target } : {}),
+        reason: asStr(parsed.reason) || undefined,
+      };
+    }
+    case 'window_state': {
+      const op = asStr(parsed.op).toLowerCase();
+      const allowed = ['minimize', 'maximize', 'restore', 'show_desktop'] as const;
+      if (!allowed.includes(op as (typeof allowed)[number])) return null;
+      const target = asStr(parsed.target);
+      return {
+        tool: 'window_state',
+        op: op as (typeof allowed)[number],
+        ...(target ? { target } : {}),
         reason: asStr(parsed.reason) || undefined,
       };
     }
@@ -795,36 +1093,43 @@ export async function decideNextScreenStepWithOllama(
     windowTitle: string;
     processName: string;
     url: string;
+    openWindowsText?: string;
     elementsText: string;
     screenText: string;
     stepHistory: string[];
   }
 ): Promise<AgentStepAction | null> {
   const clean = baseUrl.replace(/\/+$/, '');
-  const targetModel = model.trim() || 'qwen2.5:3b';
+  const targetModel = model.trim() || DEFAULT_OLLAMA_MODEL;
 
   const systemPrompt = `Kamu adalah AI Operator PC Windows (mode Observe -> Think -> Act).
 Tugas: Capai tujuan Bos dengan memilih TEPAT 1 langkah aksi berikutnya dalam format JSON berdasarkan daftar elemen layar bernomor [1], [2], [3]...
 
 Tool yang tersedia:
-- {"tool":"click","id":12,"reason":"..."} -> Klik elemen bernomor [id] di layar.
-- {"tool":"type","id":4,"text":"...","enter":true,"reason":"..."} -> Klik kolom bernomor [id], ketik teks, lalu tekan Enter (atau false jika masih mau klik tombol lain).
-- {"tool":"scroll","direction":"down"|"up","speed":"slow"|"normal","reason":"..."} -> Scroll jendela aktif jika target belum terlihat.
-- {"tool":"key","key":"enter"|"escape"|"tab"|"back"|"forward"|"refresh","reason":"..."} -> Tekan tombol navigasi/keyboard.
-- {"tool":"open_url","url":"https://...","reason":"..."} -> Buka URL langsung di browser.
-- {"tool":"open_app","app":"notepad","reason":"..."} -> Buka aplikasi Windows.
+- {"tool":"click","id":12,"click_type":"left"|"double"|"right","reason":"..."} -> Klik elemen bernomor [id] (pakai double untuk buka file/folder, right untuk klik kanan).
+- {"tool":"type","id":4,"text":"...","enter":true,"reason":"..."} -> Klik kolom bernomor [id], ketik teks, lalu Enter.
+- {"tool":"type_active","text":"...","enter":false,"reason":"..."} -> Ketik langsung di area kursor aktif (misal Notepad/Word).
+- {"tool":"scroll","direction":"down"|"up","speed":"slow"|"normal","reason":"..."} -> Scroll jendela aktif.
+- {"tool":"key","key":"enter"|"escape"|"tab"|"backspace"|"delete"|"copy"|"paste"|"save"|"undo"|"select_all"|"find"|"close_tab"|"new_tab"|"next_tab"|"prev_tab"|"back"|"forward"|"refresh"|"close_window"|"switch_window","reason":"..."} -> Tekan tombol/shortcut keyboard.
+- {"tool":"focus_app","app":"excel","reason":"..."} -> Pindah ke aplikasi yang sudah terbuka.
+- {"tool":"close_window","target":"browser","reason":"..."} -> Tutup jendela/aplikasi tertentu (kosongkan target untuk jendela aktif).
+- {"tool":"window_state","op":"minimize"|"maximize"|"restore"|"show_desktop","target":"","reason":"..."} -> Atur ukuran jendela atau tampilkan desktop.
+- {"tool":"open_url","url":"https://...","reason":"..."} -> Buka URL di browser.
+- {"tool":"open_app","app":"notepad","reason":"..."} -> Buka aplikasi Windows baru.
 - {"tool":"wait","ms":1200,"reason":"..."} -> Tunggu halaman termuat.
-- {"tool":"done","summary":"..."} -> Jika tujuan Bos SUDAH tercapai, jelaskan ringkas apa yang tampak di layar (dalam Bahasa Indonesia akrab, panggil "Bos").
+- {"tool":"done","summary":"..."} -> Jika tujuan Bos SUDAH tercapai, jelaskan ringkas apa yang tampak di layar (Bahasa Indonesia santai, panggil "Bos").
 
 Aturan:
 - Selalu pilih [id] yang benar-benar ada di daftar elemen layar.
 - DILARANG KERAS mengklik iklan, link "Sponsored", "Bersponsor", "Iklan", "Promoted", "AdChoices", atau banner promosi (kecuali Bos memang menyuruh tutup/lewati iklan). Selalu pilih hasil organik/asli.
-- Jangan mengulang aksi yang sama persis jika layar tidak berubah; coba scroll atau cara lain.
+- Jangan mengulang aksi yang sama persis jika layar tidak berubah; coba scroll, fokus ulang, atau cara lain.
 - Jawab HANYA JSON valid.`;
 
   const userPrompt = `Tujuan Bos: "${params.goal}"
 Langkah ke: ${params.stepIndex}/${params.maxSteps}
 Jendela aktif: ${params.processName || '-'} — "${params.windowTitle || '-'}"${params.url ? ` (${params.url})` : ''}
+Jendela terbuka lain:
+${params.openWindowsText || '(tidak diketahui)'}
 Riwayat langkah sebelumnya:
 ${params.stepHistory.length > 0 ? params.stepHistory.join('\n') : '(belum ada)'}
 
@@ -846,14 +1151,14 @@ ${(params.screenText || '').slice(0, 1100) || '(kosong)'}`;
         options: {
           temperature: 0,
           num_ctx: 4096,
-          num_predict: 180,
+          num_predict: 200,
         },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
       }),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(22000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { message?: { content?: string } };

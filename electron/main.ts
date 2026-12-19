@@ -12,7 +12,11 @@ import {
 } from 'electron';
 import { BotCommandRequest, runSkillBotOnly } from './skills';
 import { openLocalPath, openUrl } from './pcControl';
-import { checkLocalOllama, listLocalOllamaTextModels } from './localChat';
+import {
+  checkLocalOllama,
+  listLocalOllamaTextModels,
+  pullLocalOllamaModel,
+} from './localChat';
 import { synthesizeNeuralSpeech, warmUpTts } from './ttsService';
 
 let mainWindow: BrowserWindow | null = null;
@@ -184,6 +188,12 @@ ipcMain.handle('ollama:check', async (_event, baseUrl: string) => {
 
 ipcMain.handle('ollama:models', async (_event, baseUrl: string) => {
   return listLocalOllamaTextModels(baseUrl);
+});
+
+ipcMain.handle('ollama:pull', async (event, baseUrl: string, modelName: string) => {
+  return pullLocalOllamaModel(baseUrl, modelName, (progress) => {
+    event.sender.send('ultron:ollama-pull-progress', progress);
+  });
 });
 
 ipcMain.handle('bot:command', async (event, payload: BotCommandRequest | string) => {

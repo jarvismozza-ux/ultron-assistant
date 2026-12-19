@@ -43,6 +43,11 @@ contextBridge.exposeInMainWorld('ultron', {
     ipcRenderer.invoke('ollama:check', baseUrl),
   listOllamaModels: (baseUrl: string): Promise<string[]> =>
     ipcRenderer.invoke('ollama:models', baseUrl),
+  pullOllamaModel: (
+    baseUrl: string,
+    modelName: string
+  ): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('ollama:pull', baseUrl, modelName),
 
   runCommand: (payload: BotCommandPayload): Promise<UltronBotResponse> =>
     ipcRenderer.invoke('bot:command', payload),
@@ -65,6 +70,14 @@ contextBridge.exposeInMainWorld('ultron', {
     const listener = (_: Electron.IpcRendererEvent, data: ToolEvent) => callback(data);
     ipcRenderer.on('ultron:tool-event', listener);
     return () => ipcRenderer.removeListener('ultron:tool-event', listener);
+  },
+  onOllamaPullProgress: (callback: (progress: { status: string; percent?: number }) => void) => {
+    const listener = (
+      _: Electron.IpcRendererEvent,
+      data: { status: string; percent?: number }
+    ) => callback(data);
+    ipcRenderer.on('ultron:ollama-pull-progress', listener);
+    return () => ipcRenderer.removeListener('ultron:ollama-pull-progress', listener);
   },
   onGlobalShortcut: (callback: () => void) => {
     const listener = () => callback();

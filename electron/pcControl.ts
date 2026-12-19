@@ -32,7 +32,16 @@ export interface ActiveWindowBrief {
 
 export interface ScreenElementItem {
   name: string;
-  type: 'link' | 'button' | 'input' | 'combobox' | 'ocr_line';
+  type:
+    | 'link'
+    | 'button'
+    | 'input'
+    | 'combobox'
+    | 'tab'
+    | 'menu'
+    | 'listitem'
+    | 'checkbox'
+    | 'ocr_line';
   url?: string;
   x: number;
   y: number;
@@ -41,6 +50,52 @@ export interface ScreenElementItem {
   value?: string;
   isAd?: boolean;
 }
+
+export interface OpenWindowItem {
+  hwnd: number;
+  pid: number;
+  processName: string;
+  windowTitle: string;
+  isMinimized: boolean;
+  isBrowser: boolean;
+}
+
+export type ScreenKeyAction =
+  | 'enter'
+  | 'escape'
+  | 'tab'
+  | 'backspace'
+  | 'delete'
+  | 'space'
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'page_down'
+  | 'page_up'
+  | 'home'
+  | 'end'
+  | 'close_tab'
+  | 'new_tab'
+  | 'next_tab'
+  | 'prev_tab'
+  | 'reopen_tab'
+  | 'address_bar'
+  | 'copy'
+  | 'paste'
+  | 'cut'
+  | 'save'
+  | 'undo'
+  | 'redo'
+  | 'select_all'
+  | 'find'
+  | 'print'
+  | 'close_window'
+  | 'switch_window'
+  | 'zoom_in'
+  | 'zoom_out'
+  | 'zoom_reset'
+  | 'fullscreen';
 
 export interface ScreenSnapshot {
   success: boolean;
@@ -73,16 +128,22 @@ export interface ToolResult {
 }
 
 const APP_ALIASES: Record<string, string> = {
+  browser: 'chrome',
+  peramban: 'chrome',
   chrome: 'chrome',
   'google chrome': 'chrome',
   edge: 'msedge',
   'microsoft edge': 'msedge',
+  firefox: 'firefox',
+  brave: 'brave',
   notepad: 'notepad',
   calculator: 'calc',
   calc: 'calc',
   kalkulator: 'calc',
   explorer: 'explorer',
   'file explorer': 'explorer',
+  'file manager': 'explorer',
+  folder: 'explorer',
   vscode: 'code',
   'vs code': 'code',
   code: 'code',
@@ -98,14 +159,92 @@ const APP_ALIASES: Record<string, string> = {
   'task manager': 'taskmgr',
   paint: 'mspaint',
   word: 'winword',
+  'microsoft word': 'winword',
+  'ms word': 'winword',
   excel: 'excel',
+  'microsoft excel': 'excel',
+  'ms excel': 'excel',
   powerpoint: 'powerpnt',
+  ppt: 'powerpnt',
   discord: 'discord',
   telegram: 'telegram',
   steam: 'steam:',
   downloads: 'shell:Downloads',
   download: 'shell:Downloads',
+  documents: 'shell:Personal',
+  dokumen: 'shell:Personal',
+  desktop: 'shell:Desktop',
+  pictures: 'shell:My Pictures',
+  gambar: 'shell:My Pictures',
+  music: 'shell:My Music',
+  musik: 'shell:My Music',
+  videos: 'shell:My Video',
+  video: 'shell:My Video',
 };
+
+const PROCESS_ALIASES: Record<string, string[]> = {
+  browser: ['chrome', 'msedge', 'brave', 'firefox', 'opera', 'vivaldi'],
+  peramban: ['chrome', 'msedge', 'brave', 'firefox', 'opera', 'vivaldi'],
+  chrome: ['chrome'],
+  'google chrome': ['chrome'],
+  edge: ['msedge'],
+  'microsoft edge': ['msedge'],
+  firefox: ['firefox'],
+  brave: ['brave'],
+  word: ['winword'],
+  'microsoft word': ['winword'],
+  'ms word': ['winword'],
+  excel: ['excel'],
+  'microsoft excel': ['excel'],
+  'ms excel': ['excel'],
+  powerpoint: ['powerpnt'],
+  ppt: ['powerpnt'],
+  notepad: ['notepad'],
+  explorer: ['explorer'],
+  'file explorer': ['explorer'],
+  folder: ['explorer'],
+  vscode: ['code'],
+  'vs code': ['code'],
+  code: ['code'],
+  whatsapp: ['whatsapp'],
+  wa: ['whatsapp'],
+  telegram: ['telegram'],
+  discord: ['discord'],
+  spotify: ['spotify'],
+  paint: ['mspaint'],
+  cmd: ['cmd'],
+  terminal: ['windowsterminal', 'wt', 'conhost'],
+  powershell: ['powershell', 'pwsh'],
+  kalkulator: ['calculator', 'calc', 'applicationframehost'],
+  calculator: ['calculator', 'calc', 'applicationframehost'],
+  settings: ['systemsettings'],
+  pengaturan: ['systemsettings'],
+  'task manager': ['taskmgr'],
+  taskmgr: ['taskmgr'],
+};
+
+function matchOpenWindows(windows: OpenWindowItem[], target: string): OpenWindowItem[] {
+  const clean = target.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!clean) return [];
+  if (clean === 'browser' || clean === 'peramban') {
+    return windows.filter((w) => w.isBrowser);
+  }
+  const aliasProcs = PROCESS_ALIASES[clean];
+  if (aliasProcs && aliasProcs.length > 0) {
+    const byProc = windows.filter((w) => {
+      const pn = w.processName.toLowerCase();
+      return aliasProcs.some((a) => pn === a || pn.includes(a));
+    });
+    if (byProc.length > 0) return byProc;
+    // Special fallback for UWP calculator titled "Calculator"/"Kalkulator"
+    if (clean === 'kalkulator' || clean === 'calculator') {
+      return windows.filter((w) => /calculator|kalkulator/i.test(w.windowTitle));
+    }
+  }
+  const exactOrSubProc = windows.filter((w) => w.processName.toLowerCase().includes(clean));
+  if (exactOrSubProc.length > 0) return exactOrSubProc;
+  return windows.filter((w) => w.windowTitle.toLowerCase().includes(clean));
+}
 
 async function runPowerShellRaw(script: string, timeoutMs = 15000): Promise<string> {
   if (!isWindows) {
@@ -1699,6 +1838,146 @@ try {
     } catch {}
   }
 
+  # 5. Scan visible TabItem elements (browser tabs and app tabs)
+  if ($sw.ElapsedMilliseconds -lt 3900) {
+    $tabCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::TabItem
+    )
+    $tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond)
+    $scanTab = 0
+    $keptTab = 0
+    foreach ($tb in $tabs) {
+      $scanTab++
+      if ($scanTab -gt 30 -or $keptTab -ge 15 -or $sw.ElapsedMilliseconds -gt 3900) { break }
+      try {
+        if ($tb.Current.IsOffscreen) { continue }
+        $nm = ($tb.Current.Name + "").Trim() -replace '\\s+', ' '
+        if ($nm.Length -lt 2) { continue }
+        $br = $tb.Current.BoundingRectangle
+        if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+        $cx = [int]($br.Left + ($br.Width / 2))
+        $cy = [int]($br.Top + ($br.Height / 2))
+        if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+        $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+        $elMap["name"] = [string]$nm
+        $elMap["type"] = "tab"
+        $elMap["url"] = ""
+        $elMap["x"] = $cx
+        $elMap["y"] = $cy
+        $elMap["w"] = [int]$br.Width
+        $elMap["h"] = [int]$br.Height
+        $elements.Add($elMap)
+        $keptTab++
+      } catch {}
+    }
+  }
+
+  # 6. Scan visible MenuItem elements (File, Edit, Save, etc.)
+  if ($sw.ElapsedMilliseconds -lt 4300) {
+    $menuCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::MenuItem
+    )
+    $menus = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $menuCond)
+    $scanMenu = 0
+    $keptMenu = 0
+    foreach ($mn in $menus) {
+      $scanMenu++
+      if ($scanMenu -gt 35 -or $keptMenu -ge 15 -or $sw.ElapsedMilliseconds -gt 4300) { break }
+      try {
+        if ($mn.Current.IsOffscreen) { continue }
+        $nm = ($mn.Current.Name + "").Trim() -replace '\\s+', ' '
+        if ($nm.Length -lt 2) { continue }
+        $br = $mn.Current.BoundingRectangle
+        if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+        $cx = [int]($br.Left + ($br.Width / 2))
+        $cy = [int]($br.Top + ($br.Height / 2))
+        if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+        $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+        $elMap["name"] = [string]$nm
+        $elMap["type"] = "menu"
+        $elMap["url"] = ""
+        $elMap["x"] = $cx
+        $elMap["y"] = $cy
+        $elMap["w"] = [int]$br.Width
+        $elMap["h"] = [int]$br.Height
+        $elements.Add($elMap)
+        $keptMenu++
+      } catch {}
+    }
+  }
+
+  # 7. Scan visible ListItem elements (Explorer files, chat lists, dropdown options)
+  if ($sw.ElapsedMilliseconds -lt 4700) {
+    $listCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::ListItem
+    )
+    $listItems = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $listCond)
+    $scanList = 0
+    $keptList = 0
+    foreach ($li in $listItems) {
+      $scanList++
+      if ($scanList -gt 45 -or $keptList -ge 20 -or $sw.ElapsedMilliseconds -gt 4700) { break }
+      try {
+        if ($li.Current.IsOffscreen) { continue }
+        $nm = ($li.Current.Name + "").Trim() -replace '\\s+', ' '
+        if ($nm.Length -lt 2) { continue }
+        $br = $li.Current.BoundingRectangle
+        if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+        $cx = [int]($br.Left + ($br.Width / 2))
+        $cy = [int]($br.Top + ($br.Height / 2))
+        if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+        $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+        $elMap["name"] = [string]$nm
+        $elMap["type"] = "listitem"
+        $elMap["url"] = ""
+        $elMap["x"] = $cx
+        $elMap["y"] = $cy
+        $elMap["w"] = [int]$br.Width
+        $elMap["h"] = [int]$br.Height
+        $elements.Add($elMap)
+        $keptList++
+      } catch {}
+    }
+  }
+
+  # 8. Scan visible CheckBox elements (filter toggles, checkboxes)
+  if ($sw.ElapsedMilliseconds -lt 5000) {
+    $chkCond = New-Object System.Windows.Automation.PropertyCondition(
+      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+      [System.Windows.Automation.ControlType]::CheckBox
+    )
+    $chks = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $chkCond)
+    $scanChk = 0
+    $keptChk = 0
+    foreach ($ck in $chks) {
+      $scanChk++
+      if ($scanChk -gt 25 -or $keptChk -ge 10 -or $sw.ElapsedMilliseconds -gt 5000) { break }
+      try {
+        if ($ck.Current.IsOffscreen) { continue }
+        $nm = ($ck.Current.Name + "").Trim() -replace '\\s+', ' '
+        if ($nm.Length -lt 2) { continue }
+        $br = $ck.Current.BoundingRectangle
+        if ($br.IsEmpty -or $br.Width -le 4 -or $br.Height -le 4) { continue }
+        $cx = [int]($br.Left + ($br.Width / 2))
+        $cy = [int]($br.Top + ($br.Height / 2))
+        if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+        $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+        $elMap["name"] = [string]$nm
+        $elMap["type"] = "checkbox"
+        $elMap["url"] = ""
+        $elMap["x"] = $cx
+        $elMap["y"] = $cy
+        $elMap["w"] = [int]$br.Width
+        $elMap["h"] = [int]$br.Height
+        $elements.Add($elMap)
+        $keptChk++
+      } catch {}
+    }
+  }
+
   $txtCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Text
@@ -1709,7 +1988,7 @@ try {
   $accLen = 0
   foreach ($t in $txts) {
     $scanTxt++
-    if ($scanTxt -gt 80 -or $keptTxt -ge 50 -or $accLen -ge 1800 -or $sw.ElapsedMilliseconds -gt 4200) { break }
+    if ($scanTxt -gt 80 -or $keptTxt -ge 50 -or $accLen -ge 1800 -or $sw.ElapsedMilliseconds -gt 5400) { break }
     try {
       if ($t.Current.IsOffscreen) { continue }
       $s = ($t.Current.Name + "").Trim() -replace '\\s+', ' '
@@ -1999,7 +2278,8 @@ async function withUltronClickThrough<T>(fn: () => Promise<T>, fadeWindows = fal
 export async function clickScreenPoint(
   x: number,
   y: number,
-  targetHwnd?: number
+  targetHwnd?: number,
+  clickType: 'left' | 'double' | 'right' = 'left'
 ): Promise<ToolResult> {
   if (!isWindows) {
     return { success: false, output: 'Klik layar hanya berjalan di Windows.' };
@@ -2008,6 +2288,18 @@ export async function clickScreenPoint(
     const safeHwnd = targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : 0;
     const tx = Math.round(x);
     const ty = Math.round(y);
+    const clickCmd =
+      clickType === 'right'
+        ? `[ClickHelper]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero)
+[ClickHelper]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero)`
+        : clickType === 'double'
+          ? `[ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 60
+[ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)`
+          : `[ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)`;
     const psScript = `
 Add-Type -TypeDefinition @"
 using System;
@@ -2047,12 +2339,13 @@ for ($i = 1; $i -le 10; $i++) {
 }
 [ClickHelper]::SetCursorPos(${tx}, ${ty}) | Out-Null
 Start-Sleep -Milliseconds 45
-[ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
-[ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+${clickCmd}
 Write-Output "CLICKED"
 `;
     await withUltronClickThrough(() => runPowerShellRaw(psScript, 9000), true);
-    return { success: true, output: `Berhasil klik di layar (${tx}, ${ty}).` };
+    const label =
+      clickType === 'double' ? 'klik dua kali' : clickType === 'right' ? 'klik kanan' : 'klik';
+    return { success: true, output: `Berhasil ${label} di layar (${tx}, ${ty}).` };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal klik di layar: ${msg}` };
@@ -2241,11 +2534,11 @@ if ($h -eq [IntPtr]::Zero) {
   Write-Output "0||"
   exit 0
 }
-$pId = 0
-[BriefWin]::GetWindowThreadProcessId($h, [ref]$pId) | Out-Null
+$winPid = 0
+[BriefWin]::GetWindowThreadProcessId($h, [ref]$winPid) | Out-Null
 $pn = ""
 try {
-  $p = Get-Process -Id $pId -ErrorAction SilentlyContinue
+  $p = Get-Process -Id $winPid -ErrorAction SilentlyContinue
   if ($p) { $pn = $p.ProcessName }
 } catch {}
 $sb = New-Object System.Text.StringBuilder 512
@@ -2267,6 +2560,332 @@ Write-Output "$($h.ToInt64())|$pn|$wt"
   } catch {
     return { hwnd: 0, processName: '', windowTitle: '', isBrowser: false };
   }
+}
+
+export async function listOpenWindows(): Promise<OpenWindowItem[]> {
+  if (!isWindows) {
+    return [];
+  }
+  try {
+    const skipPid = process.pid;
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class WinLister {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+  public static List<string> List(int skipPid) {
+    var list = new List<string>();
+    EnumWindows((hWnd, lParam) => {
+      if (list.Count >= 25) return false;
+      if (!IsWindowVisible(hWnd)) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") return true;
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim().Replace("|", " ").Replace("\\r", " ").Replace("\\n", " ");
+      if (string.IsNullOrEmpty(title) || title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+      bool isMin = IsIconic(hWnd);
+      if (!isMin) {
+        RECT r;
+        if (!GetWindowRect(hWnd, out r)) return true;
+        if ((r.Right - r.Left) < 200 || (r.Bottom - r.Top) < 120) return true;
+      }
+      list.Add(hWnd.ToInt64() + "|" + pid + "|" + (isMin ? "1" : "0") + "|" + title);
+      return true;
+    }, IntPtr.Zero);
+    return list;
+  }
+}
+"@
+$procCache = @{}
+foreach ($row in [WinLister]::List(${skipPid})) {
+  $parts = $row -split "\\|", 4
+  if ($parts.Length -lt 4) { continue }
+  $h = $parts[0]
+  $winPid = [int]$parts[1]
+  $isMin = $parts[2]
+  $wt = $parts[3]
+  if (-not $procCache.ContainsKey($winPid)) {
+    $pn = ""
+    try {
+      $p = Get-Process -Id $winPid -ErrorAction SilentlyContinue
+      if ($p) { $pn = $p.ProcessName }
+    } catch {}
+    $procCache[$winPid] = $pn
+  }
+  Write-Output "$h|$winPid|$isMin|$($procCache[$winPid])|$wt"
+}
+`;
+    const out = (await runPowerShellRaw(psScript, 4000)).trim();
+    if (!out) return [];
+    const items: OpenWindowItem[] = [];
+    for (const line of out.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parts = trimmed.split('|');
+      if (parts.length < 5) continue;
+      const hwnd = Number(parts[0] || 0) || 0;
+      const pid = Number(parts[1] || 0) || 0;
+      if (!hwnd) continue;
+      const isMinimized = parts[2] === '1';
+      const processName = (parts[3] || '').trim();
+      const windowTitle = parts.slice(4).join('|').trim();
+      items.push({
+        hwnd,
+        pid,
+        processName,
+        windowTitle,
+        isMinimized,
+        isBrowser: /(chrome|msedge|brave|firefox|opera|vivaldi)/i.test(processName),
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+const GENERIC_WINDOW_TARGET_RE =
+  /^(?:aktif|ini|jendela\s+ini|aplikasi\s+ini|program\s+ini|window\s+ini|sekarang|active|current|window|app)$/i;
+
+export async function focusWindow(target: string): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Fokus jendela hanya berjalan di Windows.' };
+  }
+  const cleanTarget = target.trim();
+  if (!cleanTarget) {
+    return { success: false, output: 'Nama aplikasi tujuan belum disebut Bos.' };
+  }
+  try {
+    const wins = await listOpenWindows();
+    const matches = matchOpenWindows(wins, cleanTarget);
+    if (matches.length === 0) {
+      return {
+        success: false,
+        output: `Belum ada jendela "${cleanTarget}" yang sedang terbuka Bos.`,
+      };
+    }
+    const chosen = matches.find((w) => !w.isMinimized) || matches[0];
+    const safeHwnd = Math.floor(chosen.hwnd);
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class FocusWin {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+$h = [IntPtr]${safeHwnd}
+if ([FocusWin]::IsIconic($h)) { [FocusWin]::ShowWindow($h, 9) | Out-Null }
+[FocusWin]::BringWindowToTop($h) | Out-Null
+[FocusWin]::SetForegroundWindow($h) | Out-Null
+Write-Output "FOCUSED"
+`;
+    await withUltronClickThrough(() => runPowerShellRaw(psScript, 6000), false);
+    return {
+      success: true,
+      output: `Siap Bos, sudah pindah ke **${chosen.processName || cleanTarget}** (${chosen.windowTitle.slice(0, 60)})!`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal pindah ke "${cleanTarget}": ${msg}` };
+  }
+}
+
+export async function closeWindowOrApp(target?: string): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Tutup jendela/aplikasi hanya berjalan di Windows.' };
+  }
+  const cleanTarget = (target || '').trim();
+  try {
+    const wins = await listOpenWindows();
+    if (wins.length === 0) {
+      return { success: false, output: 'Tidak ada jendela aplikasi lain yang sedang terbuka Bos.' };
+    }
+    let matched: OpenWindowItem[] = [];
+    if (!cleanTarget || GENERIC_WINDOW_TARGET_RE.test(cleanTarget)) {
+      const top = wins.find((w) => !w.isMinimized) || wins[0];
+      if (top) matched = [top];
+    } else {
+      matched = matchOpenWindows(wins, cleanTarget);
+    }
+    if (matched.length === 0) {
+      return {
+        success: false,
+        output: `Aku cek tidak ada jendela "${cleanTarget}" yang lagi terbuka Bos.`,
+      };
+    }
+    const hwndCsv = matched.map((w) => Math.floor(w.hwnd)).join(',');
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class CloseWin {
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+foreach ($rawH in @(${hwndCsv})) {
+  [CloseWin]::PostMessage([IntPtr]$rawH, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+}
+Write-Output "CLOSED_SENT"
+`;
+    await runPowerShellRaw(psScript, 6000);
+    const procSummary = Array.from(
+      new Set(matched.map((w) => w.processName || w.windowTitle.slice(0, 30)))
+    ).join(', ');
+    if (matched.length === 1) {
+      return {
+        success: true,
+        output: `Beres Bos! Jendela **${procSummary}** (${matched[0].windowTitle.slice(0, 50)}) sudah aku tutup.`,
+      };
+    }
+    return {
+      success: true,
+      output: `Beres Bos! Sudah aku tutup ${matched.length} jendela **${procSummary}**.`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal menutup jendela: ${msg}` };
+  }
+}
+
+export async function manageWindowState(
+  action: 'minimize' | 'maximize' | 'restore' | 'snap_left' | 'snap_right' | 'show_desktop',
+  target?: string
+): Promise<ToolResult> {
+  if (action === 'show_desktop') {
+    return minimizeAllWindows();
+  }
+  if (!isWindows) {
+    return { success: false, output: 'Kontrol ukuran jendela hanya berjalan di Windows.' };
+  }
+  const cleanTarget = (target || '').trim();
+  try {
+    const wins = await listOpenWindows();
+    let chosen: OpenWindowItem | undefined;
+    if (!cleanTarget || GENERIC_WINDOW_TARGET_RE.test(cleanTarget)) {
+      chosen = wins.find((w) => !w.isMinimized) || wins[0];
+    } else {
+      const m = matchOpenWindows(wins, cleanTarget);
+      chosen = m.find((w) => !w.isMinimized) || m[0];
+    }
+    if (!chosen) {
+      return {
+        success: false,
+        output: cleanTarget
+          ? `Jendela "${cleanTarget}" tidak ditemukan Bos.`
+          : 'Tidak ada jendela aplikasi aktif Bos.',
+      };
+    }
+    const safeHwnd = Math.floor(chosen.hwnd);
+    if (action === 'snap_left' || action === 'snap_right') {
+      const vkDir = action === 'snap_left' ? 0x25 : 0x27;
+      const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class SnapWin {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+$h = [IntPtr]${safeHwnd}
+if ([SnapWin]::IsIconic($h)) { [SnapWin]::ShowWindow($h, 9) | Out-Null }
+[SnapWin]::SetForegroundWindow($h) | Out-Null
+Start-Sleep -Milliseconds 120
+[SnapWin]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
+[SnapWin]::keybd_event(${vkDir}, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
+[SnapWin]::keybd_event(${vkDir}, 0, 2, [UIntPtr]::Zero)
+[SnapWin]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+Write-Output "SNAP_OK"
+`;
+      await withUltronClickThrough(() => runPowerShellRaw(psScript, 6000), false);
+      return {
+        success: true,
+        output: `Siap Bos, jendela **${chosen.processName}** digeser ke ${action === 'snap_left' ? 'kiri' : 'kanan'}!`,
+      };
+    }
+    const cmdShow = action === 'minimize' ? 6 : action === 'maximize' ? 3 : 9;
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class StateWin {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+$h = [IntPtr]${safeHwnd}
+[StateWin]::ShowWindow($h, ${cmdShow}) | Out-Null
+${action !== 'minimize' ? '[StateWin]::SetForegroundWindow($h) | Out-Null' : ''}
+Write-Output "STATE_OK"
+`;
+    await runPowerShellRaw(psScript, 6000);
+    const labelMap = {
+      minimize: 'diminimize',
+      maximize: 'diperbesar (maximize)',
+      restore: 'dikembalikan ke ukuran normal',
+    };
+    return {
+      success: true,
+      output: `Siap Bos, jendela **${chosen.processName}** sudah ${labelMap[action]}!`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal mengatur jendela: ${msg}` };
+  }
+}
+
+export async function typeInActiveWindow(
+  text: string,
+  pressEnter = false,
+  targetHwnd?: number
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Ketik di jendela aktif hanya berjalan di Windows.' };
+  }
+  const cleanText = text;
+  if (!cleanText) {
+    return { success: false, output: 'Teks yang mau diketik masih kosong Bos.' };
+  }
+  const hwnd =
+    targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : (await getActiveWindowBrief()).hwnd;
+  if (!hwnd) {
+    return { success: false, output: 'Tidak ada jendela aplikasi aktif untuk mengetik Bos.' };
+  }
+  return pasteIntoFocusedWindow(cleanText, hwnd, pressEnter);
 }
 
 export async function pasteIntoFocusedWindow(
@@ -2314,23 +2933,56 @@ Write-Output "PASTED_OK"
 }
 
 export async function pressKeyOnScreen(
-  key: 'enter' | 'escape' | 'tab' | 'close_tab' | 'new_tab' | 'page_down' | 'page_up'
+  key: ScreenKeyAction,
+  targetHwnd?: number
 ): Promise<ToolResult> {
   if (!isWindows) {
     return { success: false, output: 'Kontrol tombol keyboard hanya berjalan di Windows.' };
   }
-  const keyMap: Record<typeof key, { send: string; label: string }> = {
+  const keyMap: Record<ScreenKeyAction, { send: string; label: string }> = {
     enter: { send: '{ENTER}', label: 'Enter' },
     escape: { send: '{ESC}', label: 'Esc' },
     tab: { send: '{TAB}', label: 'Tab' },
-    close_tab: { send: '^w', label: 'tutup tab (Ctrl+W)' },
-    new_tab: { send: '^t', label: 'tab baru (Ctrl+T)' },
+    backspace: { send: '{BACKSPACE}', label: 'Backspace' },
+    delete: { send: '{DELETE}', label: 'Delete' },
+    space: { send: ' ', label: 'Spasi' },
+    up: { send: '{UP}', label: 'Panah Atas' },
+    down: { send: '{DOWN}', label: 'Panah Bawah' },
+    left: { send: '{LEFT}', label: 'Panah Kiri' },
+    right: { send: '{RIGHT}', label: 'Panah Kanan' },
     page_down: { send: '{PGDN}', label: 'Page Down' },
     page_up: { send: '{PGUP}', label: 'Page Up' },
+    home: { send: '{HOME}', label: 'Home' },
+    end: { send: '{END}', label: 'End' },
+    close_tab: { send: '^w', label: 'tutup tab (Ctrl+W)' },
+    new_tab: { send: '^t', label: 'tab baru (Ctrl+T)' },
+    next_tab: { send: '^{TAB}', label: 'tab berikutnya (Ctrl+Tab)' },
+    prev_tab: { send: '^+{TAB}', label: 'tab sebelumnya (Ctrl+Shift+Tab)' },
+    reopen_tab: { send: '^+t', label: 'buka ulang tab (Ctrl+Shift+T)' },
+    address_bar: { send: '^l', label: 'kolom alamat (Ctrl+L)' },
+    copy: { send: '^c', label: 'Salin (Ctrl+C)' },
+    paste: { send: '^v', label: 'Tempel (Ctrl+V)' },
+    cut: { send: '^x', label: 'Potong (Ctrl+X)' },
+    save: { send: '^s', label: 'Simpan (Ctrl+S)' },
+    undo: { send: '^z', label: 'Undo (Ctrl+Z)' },
+    redo: { send: '^y', label: 'Redo (Ctrl+Y)' },
+    select_all: { send: '^a', label: 'Pilih Semua (Ctrl+A)' },
+    find: { send: '^f', label: 'Cari (Ctrl+F)' },
+    print: { send: '^p', label: 'Cetak (Ctrl+P)' },
+    close_window: { send: '%{F4}', label: 'tutup jendela (Alt+F4)' },
+    switch_window: { send: '%{TAB}', label: 'pindah jendela (Alt+Tab)' },
+    zoom_in: { send: '^=', label: 'Zoom In (Ctrl+=)' },
+    zoom_out: { send: '^-', label: 'Zoom Out (Ctrl+-)' },
+    zoom_reset: { send: '^0', label: 'Reset Zoom (Ctrl+0)' },
+    fullscreen: { send: '{F11}', label: 'Layar Penuh (F11)' },
   };
   const chosen = keyMap[key];
+  if (!chosen) {
+    return { success: false, output: `Tombol tidak dikenal: ${key}` };
+  }
   try {
     const skipPid = process.pid;
+    const safeHwnd = targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : 0;
     const psScript = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
@@ -2385,7 +3037,10 @@ public class KeyHelper {
 }
 "@
 [KeyHelper]::SetProcessDPIAware() | Out-Null
-$hwnd = [KeyHelper]::FindTopWindow(${skipPid})
+$hwnd = [IntPtr]${safeHwnd}
+if ($hwnd -eq [IntPtr]::Zero) {
+  $hwnd = [KeyHelper]::FindTopWindow(${skipPid})
+}
 if ($hwnd -eq [IntPtr]::Zero) {
   Write-Output "NO_WINDOW"
   exit 0
@@ -2873,6 +3528,102 @@ export async function lockWorkstation(): Promise<ToolResult> {
     return { success: true, output: 'Layar PC dikunci.' };
   } catch (err: unknown) {
     return { success: false, output: `Gagal kunci layar: ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
+export async function openFolder(folderQuery: string): Promise<ToolResult> {
+  const clean = folderQuery.trim();
+  const low = clean.toLowerCase();
+  const folderMap: Record<string, { target: string; label: string }> = {
+    downloads: { target: 'shell:Downloads', label: 'Downloads' },
+    download: { target: 'shell:Downloads', label: 'Downloads' },
+    unduhan: { target: 'shell:Downloads', label: 'Downloads' },
+    documents: { target: 'shell:Personal', label: 'Documents' },
+    document: { target: 'shell:Personal', label: 'Documents' },
+    dokumen: { target: 'shell:Personal', label: 'Documents' },
+    desktop: { target: 'shell:Desktop', label: 'Desktop' },
+    pictures: { target: 'shell:My Pictures', label: 'Pictures' },
+    gambar: { target: 'shell:My Pictures', label: 'Pictures' },
+    foto: { target: 'shell:My Pictures', label: 'Pictures' },
+    music: { target: 'shell:My Music', label: 'Music' },
+    musik: { target: 'shell:My Music', label: 'Music' },
+    videos: { target: 'shell:My Video', label: 'Videos' },
+    video: { target: 'shell:My Video', label: 'Videos' },
+  };
+  let target = folderMap[low]?.target || '';
+  let label = folderMap[low]?.label || clean;
+
+  if (!target && /^[a-z]:\\?$/i.test(clean)) {
+    const drv = clean[0].toUpperCase();
+    target = `${drv}:\\`;
+    label = `Drive ${drv}:`;
+  } else if (!target && /^[a-z]:\\/i.test(clean)) {
+    target = clean;
+    label = clean;
+  } else if (!target) {
+    return {
+      success: false,
+      output: `Folder "${clean}" tidak dikenal Bos. Coba Downloads, Documents, Desktop, Pictures, Music, Videos, atau Drive C:/D:.`,
+    };
+  }
+
+  try {
+    if (isWindows) {
+      const safeTarget = target.replace(/'/g, "''");
+      await runPowerShellRaw(`Start-Process -FilePath 'explorer.exe' -ArgumentList '${safeTarget}'`, 6000);
+      return { success: true, output: `Siap Bos, folder **${label}** sudah kebuka di File Explorer!` };
+    }
+    return { success: false, output: 'Buka folder Windows hanya berjalan di Windows.' };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal membuka folder ${label}: ${msg}` };
+  }
+}
+
+export async function setSystemBrightness(op: 'up' | 'down' | number): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Atur kecerahan layar hanya berjalan di Windows.' };
+  }
+  try {
+    const deltaOrVal =
+      typeof op === 'number'
+        ? `$next = [Math]::Max(5, [Math]::Min(100, ${Math.round(op)}))`
+        : op === 'up'
+          ? `$next = [Math]::Max(5, [Math]::Min(100, $cur + 15))`
+          : `$next = [Math]::Max(5, [Math]::Min(100, $cur - 15))`;
+    const psScript = `
+$b = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $b) {
+  Write-Output "NO_WMI"
+  exit 0
+}
+$cur = [int]$b.CurrentBrightness
+${deltaOrVal}
+$m = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $m) {
+  Write-Output "NO_WMI"
+  exit 0
+}
+Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout = 1; Brightness = [byte]$next } | Out-Null
+Write-Output "BRIGHT:$next"
+`;
+    const out = (await runPowerShellRaw(psScript, 6000)).trim();
+    if (out.includes('NO_WMI')) {
+      return {
+        success: false,
+        output: 'Monitor eksternal/PC desktop tidak mendukung pengaturan kecerahan lewat Windows WMI Bos.',
+      };
+    }
+    const m = out.match(/BRIGHT:(\d+)/);
+    return {
+      success: true,
+      output: m
+        ? `Siap Bos, kecerahan layar diatur ke ${m[1]}%!`
+        : 'Siap Bos, kecerahan layar sudah disesuaikan!',
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal mengatur kecerahan: ${msg}` };
   }
 }
 
