@@ -9,9 +9,11 @@ import {
   filterNonGenericLinks,
   findNearbySubmitButton,
   findSearchInputOnScreen,
+  getActiveWindowBrief,
   getClipboardText,
   getSystemStats,
   inferTopicFromScreen,
+  isDefinitionOrNoiseLink,
   isGenericPortalLink,
   lockWorkstation,
   mediaControl,
@@ -19,6 +21,7 @@ import {
   openApp,
   openLocalPath,
   openUrl,
+  pasteIntoFocusedWindow,
   playMusic,
   pressKeyOnScreen,
   rankRecommendedLinks,
@@ -41,9 +44,11 @@ import {
   showEmbeddedChatGpt,
 } from './chatgptEmbed';
 import {
+  AiPlannedAction,
   analyzeScreenWithOllama,
   answerComparisonWithOllama,
   LocalChatMessage,
+  planActionWithOllama,
   streamLocalChat,
   summarizeWebResearch,
 } from './localChat';
@@ -405,6 +410,104 @@ async function executeGoalComparisonOrQuestion(
   };
 }
 
+async function executeListingSearch(
+  query: string,
+  openBrowser = true,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  const cleanQuery = query.trim();
+  ctx?.onStreamChunk?.(`🔎 Lagi cari penawaran nyata buat "${cleanQuery}"...`);
+
+  let rawResults = await searchWebSmart(cleanQuery, 8);
+  let filtered = filterNonGenericLinks(rawResults, cleanQuery, 'listing');
+  let usable = filtered.filter((l) => !isDefinitionOrNoiseLink(l, cleanQuery, 'listing'));
+
+  if (usable.length === 0) {
+    const retryQuery = /\b(jual|dijual|sewa|disewakan)\b/i.test(cleanQuery)
+      ? `${cleanQuery} dijual`
+      : `jual ${cleanQuery}`;
+    const retryResults = await searchWebSmart(retryQuery, 8);
+    if (retryResults.length > 0) {
+      rawResults = [...rawResults, ...retryResults];
+      filtered = filterNonGenericLinks(rawResults, cleanQuery, 'listing');
+      usable = filtered.filter((l) => !isDefinitionOrNoiseLink(l, cleanQuery, 'listing'));
+    }
+  }
+
+  const ranked = rankRecommendedLinks(
+    cleanQuery,
+    usable.length > 0 ? usable : filtered,
+    'listing'
+  );
+  const targets = ranked.slice(0, 3);
+
+  if (targets.length === 0) {
+    lastWebQuery = cleanQuery;
+    if (openBrowser) {
+      await searchWeb(cleanQuery, 'google');
+    }
+    return {
+      success: true,
+      output: `Aku bukain pencarian Google buat **"${cleanQuery}"** di browser ya Bos (hasil listing otomatis lagi dibatasi jaringan). Mau aku bantu baca layar yang muncul?`,
+    };
+  }
+
+  ctx?.onStreamChunk?.(`🌐 Lagi membaca ${targets.length} halaman penawaran untuk "${cleanQuery}"...`);
+  const digests = await Promise.all(targets.map((t) => fetchPageContent(t)));
+  const loadedIdx = digests.findIndex((d) => d.loaded);
+  const bestIdx = loadedIdx >= 0 ? loadedIdx : 0;
+  const best: WebLinkItem = { ...targets[bestIdx], recommended: true };
+  const finalLinks: WebLinkItem[] = [
+    best,
+    ...targets
+      .filter((t) => t.url !== best.url)
+      .map((t) => ({ ...t, recommended: false })),
+  ];
+
+  lastWebResults = finalLinks;
+  lastWebQuery = cleanQuery;
+
+  if (openBrowser) {
+    await openUrl(best.url);
+  }
+
+  if (ctx?.enableLocalAiChat) {
+    const aiRes = await summarizeWebResearch(
+      ctx.ollamaUrl || 'http://127.0.0.1:11434',
+      ctx.ollamaModel || 'qwen2.5:3b',
+      cleanQuery,
+      digests,
+      best,
+      ctx.onStreamChunk,
+      'listing'
+    );
+    if (aiRes.usedOllama && aiRes.reply) {
+      const cands = extractCandidatesFromText(aiRes.reply);
+      upsertActiveGoal(cleanQuery, cands);
+      return {
+        success: true,
+        output: aiRes.reply,
+        links: finalLinks,
+      };
+    }
+  }
+
+  const listingBullets = finalLinks
+    .slice(0, 3)
+    .map((l, i) => {
+      const snip = trimSentence(l.snippet || '', 130);
+      return `• **#${i + 1} ${l.title}** (${l.domain || 'web'})${snip ? ` — ${snip}` : ''}`;
+    })
+    .join('\n');
+
+  upsertActiveGoal(cleanQuery, []);
+  return {
+    success: true,
+    output: `Beres Bos! Ini beberapa halaman penawaran untuk **"${cleanQuery}"**${openBrowser ? ` (yang #1 udah langsung aku bukain di browser)` : ''}:\n\n${listingBullets}\n\nBudget kisaran berapa dan incar area spesifik mana Bos?`,
+    links: finalLinks,
+  };
+}
+
 async function executeWebResearch(
   query: string,
   existingResults: WebLinkItem[],
@@ -449,8 +552,14 @@ async function executeWebResearch(
   if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
     targets = [results[specificIdx - 1]];
   } else {
-    let curatedPool = filterNonGenericLinks(results, query);
-    if (results.every((r) => isGenericPortalLink(r, query))) {
+    let curatedPool = filterNonGenericLinks(results, query, 'research');
+    if (
+      results.every(
+        (r) =>
+          isGenericPortalLink(r, query, 'research') ||
+          isDefinitionOrNoiseLink(r, query, 'research')
+      )
+    ) {
       const retryResults = await searchWebSmart(`${query} artikel rekomendasi ulasan`, 8);
       if (retryResults.length > 0) {
         const merged = [...results];
@@ -461,10 +570,11 @@ async function executeWebResearch(
             merged.push(item);
           }
         }
-        curatedPool = filterNonGenericLinks(merged, query);
+        curatedPool = filterNonGenericLinks(merged, query, 'research');
       }
     }
-    ranked = rankRecommendedLinks(query, curatedPool);
+    const cleanPool = curatedPool.filter((r) => !isDefinitionOrNoiseLink(r, query, 'research'));
+    ranked = rankRecommendedLinks(query, cleanPool.length > 0 ? cleanPool : curatedPool, 'research');
     targets = ranked.slice(0, 3);
   }
 
@@ -504,7 +614,8 @@ async function executeWebResearch(
       query,
       digests,
       best,
-      ctx.onStreamChunk
+      ctx.onStreamChunk,
+      'research'
     );
     if (aiRes.usedOllama && aiRes.reply) {
       const cands = extractCandidatesFromText(aiRes.reply);
@@ -1153,22 +1264,96 @@ async function executeMultiStepOnScreen(
     }
   }
 
+async function selectDropdownOptionOnScreen(
+  fieldEl: ScreenSnapshot['elements'][number],
+  value: string,
+  hwnd: number
+): Promise<boolean> {
+  const valLow = value.toLowerCase().trim();
+  const valTokens = valLow
+    .split(/\s+/)
+    .map((t) => t.replace(/[^a-z0-9]/g, ''))
+    .filter((t) => t.length >= 2);
+
+  const pickBestOption = (snap: ScreenSnapshot) => {
+    let best: { el: ScreenSnapshot['elements'][number]; score: number } | null = null;
+    for (const el of snap.elements || []) {
+      if (el.x <= 0 || el.y <= 0) continue;
+      if (Math.hypot(el.x - fieldEl.x, el.y - fieldEl.y) <= 20) continue;
+      if (el.type === 'input' || el.type === 'combobox') continue;
+      const nmLow = (el.name || '').toLowerCase().trim();
+      if (!nmLow) continue;
+      let score = 0;
+      if (nmLow === valLow) score += 25;
+      else if (nmLow.includes(valLow)) score += 15;
+      for (const tk of valTokens) {
+        if (nmLow.includes(tk)) score += 5;
+      }
+      if (score === 0) continue;
+      if (el.type === 'button' || el.type === 'link') score += 3;
+      if (!best || score > best.score) {
+        best = { el, score };
+      }
+    }
+    return best ? best.el : null;
+  };
+
+  await clickScreenPoint(fieldEl.x, fieldEl.y, hwnd);
+  await new Promise((r) => setTimeout(r, 420));
+
+  const openSnap = await readActiveScreen();
+  if (openSnap.success) {
+    const directOpt = pickBestOption(openSnap);
+    if (directOpt) {
+      const cRes = await clickScreenPoint(directOpt.x, directOpt.y, hwnd);
+      return cRes.success;
+    }
+  }
+
+  await pasteIntoFocusedWindow(value, hwnd, false);
+  await new Promise((r) => setTimeout(r, 420));
+
+  const typedSnap = await readActiveScreen();
+  if (typedSnap.success) {
+    const filteredOpt = pickBestOption(typedSnap);
+    if (filteredOpt) {
+      const cRes = await clickScreenPoint(filteredOpt.x, filteredOpt.y, hwnd);
+      return cRes.success;
+    }
+  }
+
+  const enterRes = await pressKeyOnScreen('enter');
+  return enterRes.success;
+}
+
   let lastFieldEl = anchorEl;
   for (const f of plan.filters) {
     const fieldEl = findSearchInputOnScreen(snap, f.fieldHint);
     if (fieldEl) {
       lastFieldEl = fieldEl;
-      ctx?.onStreamChunk?.(`🎯 Mengisi ${f.fieldHint} "${f.value}" di "${fieldEl.name}"...`);
-      const res = await typeAtScreenPoint({
-        x: fieldEl.x,
-        y: fieldEl.y,
-        text: f.value,
-        targetHwnd: snap.hwnd,
-        pressEnter: false,
-        clearExisting: true,
-        isCombobox: fieldEl.type === 'combobox',
-      });
-      if (res.success) {
+      const isDropdown =
+        fieldEl.type === 'combobox' ||
+        /^(semua|pilih|select|merek|model|lokasi|kota|harga|kondisi|urutkan|kategori)\b/i.test(
+          fieldEl.name || ''
+        );
+      ctx?.onStreamChunk?.(
+        isDropdown
+          ? `🎯 Membuka dropdown "${fieldEl.name}" & memilih "${f.value}"...`
+          : `🎯 Mengisi ${f.fieldHint} "${f.value}" di "${fieldEl.name}"...`
+      );
+      const ok = isDropdown
+        ? await selectDropdownOptionOnScreen(fieldEl, f.value, snap.hwnd)
+        : (
+            await typeAtScreenPoint({
+              x: fieldEl.x,
+              y: fieldEl.y,
+              text: f.value,
+              targetHwnd: snap.hwnd,
+              pressEnter: false,
+              clearExisting: true,
+            })
+          ).success;
+      if (ok) {
         actionsDone.push(`${f.fieldHint} "${f.value}" (${fieldEl.name})`);
       } else {
         actionsMissed.push(`${f.fieldHint} "${f.value}"`);
@@ -2721,6 +2906,238 @@ export interface BotCommandRequest {
   ollamaModel?: string;
 }
 
+const FAST_PATH_SKILL_IDS = new Set([
+  'cancel',
+  'close_goal',
+  'help',
+  'end_chatgpt_voice',
+  'show_chatgpt',
+  'hide_chatgpt',
+  'chatgpt_voice',
+  'stop_music',
+  'media',
+  'system_stats',
+  'clipboard',
+  'time',
+  'date',
+  'browser_back',
+  'browser_forward',
+  'browser_refresh',
+  'press_key',
+  'scroll_screen',
+  'web_research_item',
+  'open_web_result',
+  'open_found_file',
+  'clear_notes',
+  'read_notes',
+  'save_note',
+  'calc',
+  'screenshot',
+  'minimize_all',
+  'lock_pc',
+]);
+
+export function matchFastPathSkill(userText: string): SkillMatch | null {
+  const candidate = matchLocalSkill(userText);
+  if (candidate && FAST_PATH_SKILL_IDS.has(candidate.skillId)) {
+    return candidate;
+  }
+  return null;
+}
+
+async function executePlannedAiAction(
+  plan: AiPlannedAction,
+  rawText: string,
+  req: BotCommandRequest,
+  ctx: SkillRunContext
+): Promise<{ reply: string; toolsExecuted: ToolEvent[] }> {
+  const ollamaUrl = req.ollamaUrl || 'http://127.0.0.1:11434';
+  const ollamaModel = req.ollamaModel || 'qwen2.5:3b';
+
+  if (plan.action === 'chat') {
+    const history: LocalChatMessage[] =
+      req.history && req.history.length > 0
+        ? req.history
+        : [{ role: 'user', content: rawText }];
+    const chatRes = await streamLocalChat(ollamaUrl, ollamaModel, history, ctx.onStreamChunk);
+    return { reply: chatRes.reply, toolsExecuted: [] };
+  }
+
+  let toolName: string = plan.action;
+  let args: Record<string, unknown> = { ...(plan as unknown as Record<string, unknown>) };
+  let res: ToolResult;
+
+  switch (plan.action) {
+    case 'web_listing': {
+      pendingSlot = 'pick_web';
+      toolName = 'web_listing';
+      args = { query: plan.query, open_browser: plan.open_browser !== false };
+      res = await executeListingSearch(plan.query, plan.open_browser !== false, ctx);
+      break;
+    }
+    case 'web_research': {
+      pendingSlot = 'pick_web';
+      toolName = 'web_research';
+      args = { query: plan.query, open_browser: plan.open_browser !== false };
+      if (plan.open_browser !== false) {
+        await searchWeb(plan.query, 'google');
+      }
+      res = await executeWebResearch(plan.query, [], null, ctx);
+      break;
+    }
+    case 'web_compare': {
+      pendingSlot = 'pick_web';
+      toolName = 'web_research';
+      args = { query: plan.query || rawText, topic: activeGoal?.topic || lastWebQuery };
+      res = await executeGoalComparisonOrQuestion(plan.query || rawText, ctx);
+      break;
+    }
+    case 'screen_fill': {
+      pendingSlot = null;
+      if ((plan.filters && plan.filters.length > 0) || plan.open_site) {
+        toolName = 'multi_step_screen';
+        const multiPlan: MultiStepScreenPlan = {
+          ...(plan.open_site ? { openSiteFirst: plan.open_site } : {}),
+          ...(plan.query ? { mainQuery: plan.query } : {}),
+          filters: (plan.filters || []).map((f) => ({ fieldHint: f.field, value: f.value })),
+        };
+        args = { ...multiPlan };
+        res = await executeMultiStepOnScreen(multiPlan, ctx);
+      } else {
+        toolName = 'type_on_screen';
+        args = { text: plan.query || rawText, pressEnter: plan.submit !== false };
+        res = await executeTypeAndSearchOnScreen(
+          {
+            textToType: plan.query || rawText,
+            fieldHint: 'kolom pencarian',
+            pressEnter: plan.submit !== false,
+          },
+          ctx
+        );
+      }
+      break;
+    }
+    case 'screen_click': {
+      pendingSlot = null;
+      toolName = 'click_on_screen';
+      args = { target: plan.target };
+      res = await executeClickOnScreen(plan.target, ctx);
+      break;
+    }
+    case 'screen_read': {
+      pendingSlot = 'pick_web';
+      toolName = 'read_screen';
+      args = { question: plan.question || rawText };
+      res = await executeReadScreen(plan.question || rawText, ctx);
+      break;
+    }
+    case 'screen_scroll': {
+      pendingSlot = null;
+      toolName = 'scroll_screen';
+      args = { direction: plan.direction || 'down', speed: plan.speed || 'normal' };
+      res = await scrollScreen(plan.direction || 'down', plan.speed || 'normal');
+      break;
+    }
+    case 'browser_nav': {
+      pendingSlot = null;
+      if (plan.nav === 'close_tab' || plan.nav === 'new_tab') {
+        toolName = 'press_key';
+        args = { key: plan.nav };
+        res = await pressKeyOnScreen(plan.nav);
+      } else {
+        toolName = 'browser_navigate';
+        args = { action: plan.nav };
+        res = await browserNavigate(plan.nav);
+      }
+      break;
+    }
+    case 'open_target': {
+      pendingSlot = null;
+      const targetRaw = plan.target.trim();
+      const targetLow = targetRaw.toLowerCase();
+      if (WEB_SHORTCUTS[targetLow]) {
+        const url = WEB_SHORTCUTS[targetLow];
+        toolName = 'open_url';
+        args = { url };
+        const openRes = await openUrl(url);
+        res = {
+          success: openRes.success,
+          output: openRes.success ? `Beres Bos, **${targetRaw}** udah kebuka di browser!` : openRes.output,
+        };
+      } else if (/^https?:\/\//i.test(targetRaw)) {
+        toolName = 'open_url';
+        args = { url: targetRaw };
+        const openRes = await openUrl(targetRaw);
+        res = {
+          success: openRes.success,
+          output: openRes.success ? `Beres Bos, udah aku bukain ${targetRaw}!` : openRes.output,
+        };
+      } else if (/^[a-z0-9.-]+\.(com|co\.id|id|net|org|io|app|ai)\b/i.test(targetLow)) {
+        const url = `https://${targetRaw}`;
+        toolName = 'open_url';
+        args = { url };
+        const openRes = await openUrl(url);
+        res = {
+          success: openRes.success,
+          output: openRes.success ? `Beres Bos, **${targetRaw}** udah kebuka di browser!` : openRes.output,
+        };
+      } else {
+        toolName = 'open_app';
+        args = { app_name: targetRaw };
+        const openRes = await openApp(targetRaw);
+        res = {
+          success: openRes.success,
+          output: openRes.success ? `Siap Bos, **${targetRaw}** udah kebuka!` : `Waduh Bos, ${openRes.output}`,
+        };
+      }
+      break;
+    }
+    case 'play_music': {
+      pendingSlot = null;
+      const plat = plan.platform === 'spotify' ? 'spotify' : 'youtube';
+      toolName = 'play_music';
+      args = { query: plan.query, platform: plat };
+      const playRes = await playMusic(plan.query, plat);
+      res = {
+        success: playRes.success,
+        output: playRes.success
+          ? `Gas Bos! Langsung aku puterin **"${plan.query}"** di ${plat === 'spotify' ? 'Spotify' : 'YouTube'}.`
+          : `Waduh Bos, gagal muter lagu: ${playRes.output}`,
+      };
+      break;
+    }
+    case 'search_file': {
+      toolName = 'search_files';
+      args = { query: plan.query };
+      const fileRes = await searchLocalFiles(plan.query, false);
+      lastFoundFiles = fileRes.files || [];
+      if (fileRes.success && fileRes.files?.length) {
+        pendingSlot = 'pick_file';
+        res = {
+          ...fileRes,
+          output: `Ketemu ${fileRes.files.length} hasil Bos!\n${fileRes.output}\n\nMau aku bukain nomor berapa? (atau bilang "buka foldernya")`,
+        };
+      } else {
+        pendingSlot = null;
+        res = fileRes;
+      }
+      break;
+    }
+  }
+
+  const event: ToolEvent = {
+    name: toolName,
+    args,
+    output: res.output,
+    success: res.success,
+    ...(res.files ? { files: res.files } : {}),
+    ...(res.links ? { links: res.links } : {}),
+  };
+  ctx.onToolEvent?.(event);
+  ctx.onStreamChunk?.(res.output);
+  return { reply: res.output, toolsExecuted: [event] };
+}
+
 export async function runSkillBotOnly(
   reqOrText: string | BotCommandRequest,
   onToolEvent?: (event: ToolEvent) => void,
@@ -2730,8 +3147,76 @@ export async function runSkillBotOnly(
     typeof reqOrText === 'string' ? { text: reqOrText } : reqOrText;
   const userText = req.text;
 
-  const matched = matchLocalSkill(userText);
-  if (!matched) {
+  const ctx: SkillRunContext = {
+    enableLocalAiChat: req.enableLocalAiChat,
+    ollamaUrl: req.ollamaUrl,
+    ollamaModel: req.ollamaModel,
+    onStreamChunk,
+    onToolEvent,
+  };
+
+  // Step A: Tier-0 Fast-Path (0ms unmistakable system/media/note/math/nav/numbered-pick commands)
+  const fastCandidate = matchLocalSkill(userText);
+  if (fastCandidate && FAST_PATH_SKILL_IDS.has(fastCandidate.skillId)) {
+    if (fastCandidate.nextPendingSlot !== undefined) {
+      pendingSlot = fastCandidate.nextPendingSlot;
+    } else if (fastCandidate.toolName !== 'ask_slot') {
+      pendingSlot = null;
+    }
+
+    const res = await fastCandidate.run(ctx);
+    const isPureChat =
+      fastCandidate.toolName === 'chat_reply' ||
+      fastCandidate.toolName === 'ask_slot' ||
+      fastCandidate.toolName === 'get_time' ||
+      fastCandidate.toolName === 'get_date';
+    const event: ToolEvent = {
+      name: fastCandidate.toolName,
+      args: fastCandidate.args,
+      output: res.output,
+      success: res.success,
+      ...(res.files ? { files: res.files } : {}),
+      ...(res.links ? { links: res.links } : {}),
+    };
+    if (!isPureChat) {
+      onToolEvent?.(event);
+    }
+
+    const reply = fastCandidate.formatReply(res);
+    onStreamChunk?.(reply);
+    return { reply, toolsExecuted: isPureChat ? [] : [event] };
+  }
+
+  // Step B: AI-First Router (Ollama brain understands rephrased Indonesian & active window context)
+  if (req.enableLocalAiChat) {
+    const activeWin = await getActiveWindowBrief();
+    const activeUrl =
+      lastScreenSnapshot && activeWin.hwnd > 0 && lastScreenSnapshot.hwnd === activeWin.hwnd
+        ? lastScreenSnapshot.url
+        : '';
+    const plan = await planActionWithOllama(
+      req.ollamaUrl || 'http://127.0.0.1:11434',
+      req.ollamaModel || 'qwen2.5:3b',
+      {
+        userText,
+        history: req.history,
+        activeWindow: {
+          processName: activeWin.processName,
+          windowTitle: activeWin.windowTitle,
+          url: activeUrl,
+          isBrowser: activeWin.isBrowser,
+        },
+        activeGoal,
+        lastWebQuery,
+      }
+    );
+    if (plan) {
+      return executePlannedAiAction(plan, userText, req, ctx);
+    }
+  }
+
+  // Step C: Offline / Fallback Bot Cepat Regex Router
+  if (!fastCandidate) {
     if (req.enableLocalAiChat) {
       const history: LocalChatMessage[] =
         req.history && req.history.length > 0
@@ -2754,29 +3239,21 @@ export async function runSkillBotOnly(
     return { reply, toolsExecuted: [] };
   }
 
-  if (matched.nextPendingSlot !== undefined) {
-    pendingSlot = matched.nextPendingSlot;
-  } else if (matched.toolName !== 'ask_slot') {
+  if (fastCandidate.nextPendingSlot !== undefined) {
+    pendingSlot = fastCandidate.nextPendingSlot;
+  } else if (fastCandidate.toolName !== 'ask_slot') {
     pendingSlot = null;
   }
 
-  const ctx: SkillRunContext = {
-    enableLocalAiChat: req.enableLocalAiChat,
-    ollamaUrl: req.ollamaUrl,
-    ollamaModel: req.ollamaModel,
-    onStreamChunk,
-    onToolEvent,
-  };
-
-  const res = await matched.run(ctx);
+  const res = await fastCandidate.run(ctx);
   const isPureChat =
-    matched.toolName === 'chat_reply' ||
-    matched.toolName === 'ask_slot' ||
-    matched.toolName === 'get_time' ||
-    matched.toolName === 'get_date';
+    fastCandidate.toolName === 'chat_reply' ||
+    fastCandidate.toolName === 'ask_slot' ||
+    fastCandidate.toolName === 'get_time' ||
+    fastCandidate.toolName === 'get_date';
   const event: ToolEvent = {
-    name: matched.toolName,
-    args: matched.args,
+    name: fastCandidate.toolName,
+    args: fastCandidate.args,
     output: res.output,
     success: res.success,
     ...(res.files ? { files: res.files } : {}),
@@ -2786,7 +3263,7 @@ export async function runSkillBotOnly(
     onToolEvent?.(event);
   }
 
-  const reply = matched.formatReply(res);
+  const reply = fastCandidate.formatReply(res);
   onStreamChunk?.(reply);
   return { reply, toolsExecuted: isPureChat ? [] : [event] };
 }

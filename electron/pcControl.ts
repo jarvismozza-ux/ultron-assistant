@@ -21,6 +21,15 @@ export interface WebLinkItem {
   windowHwnd?: number;
 }
 
+export type SearchMode = 'listing' | 'research' | 'knowledge';
+
+export interface ActiveWindowBrief {
+  hwnd: number;
+  processName: string;
+  windowTitle: string;
+  isBrowser: boolean;
+}
+
 export interface ScreenElementItem {
   name: string;
   type: 'link' | 'button' | 'input' | 'combobox' | 'ocr_line';
@@ -637,6 +646,35 @@ const GENERIC_AGGREGATOR_DOMAINS = [
   'jakartanotebook.com',
 ];
 
+const LISTING_DOMAINS = [
+  'rumah123.com',
+  'lamudi.co.id',
+  '99.co',
+  'olx.co.id',
+  'pinhome.id',
+  'brighton.co.id',
+  'era.co.id',
+  'raywhite.co.id',
+  'mamikos.com',
+  'rukita.co',
+  'mobil123.com',
+  'carmudi.co.id',
+  'carsome.id',
+  'caroline.id',
+  'moladin.com',
+  'seva.id',
+  'carro.id',
+  'tokopedia.com',
+  'shopee.co.id',
+  'blibli.com',
+  'bukalapak.com',
+  'lazada.co.id',
+  'traveloka.com',
+  'tiket.com',
+  'agoda.com',
+  'booking.com',
+];
+
 const RECOM_KEYWORDS = [
   'rekomendasi',
   'terbaik',
@@ -662,15 +700,80 @@ const PENALTY_PATTERNS = [
   '.pdf',
 ];
 
-export function isGenericPortalLink(link: WebLinkItem, query = ''): boolean {
+const RANK_STOPWORDS = new Set([
+  'di',
+  'ke',
+  'dari',
+  'yang',
+  'yg',
+  'dan',
+  'atau',
+  'untuk',
+  'buat',
+  'cari',
+  'cariin',
+  'carikan',
+  'jual',
+  'sewa',
+  'harga',
+  'murah',
+  'terbaik',
+  'rekomendasi',
+  'meter',
+  'persegi',
+]);
+
+export function isDefinitionOrNoiseLink(
+  link: WebLinkItem,
+  query = '',
+  mode: SearchMode = 'research'
+): boolean {
+  if (
+    mode === 'knowledge' ||
+    /\b(apa\s+itu|pengertian|definisi|arti\s+kata|konsep|fungsi|sejarah|rumus|teori|wikipedia|makalah|pelajaran)\b/i.test(
+      query
+    )
+  ) {
+    return false;
+  }
+
+  const urlDomain = `${link.url || ''} ${link.domain || ''}`.toLowerCase();
+  const titleLow = (link.title || '').toLowerCase();
+
+  if (
+    /(\/literasi\/|wikipedia\.org|kbbi\.|brainly\.|ruangguru\.com|zenius\.net|quipper\.com|tanahair\.indonesia\.go\.id|geoportal\.|kumparan\.com\/pengertian)/i.test(
+      urlDomain
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(pengertian|definisi|apa\s+itu|arti\s+kata|konsep\s+dan\s+fungsi|lapisan\s+tanah|unsur\s+hara|klasifikasi\s+tanah|geoportal)\b/i.test(
+      titleLow
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isGenericPortalLink(
+  link: WebLinkItem,
+  query = '',
+  mode: SearchMode = 'research'
+): boolean {
   const combinedUrl = `${link.url || ''} ${link.domain || ''}`.toLowerCase();
   let pathname = '';
+  let search = '';
   let hostname = '';
   try {
     const parsed = new URL(
       /^https?:\/\//i.test(link.url || '') ? link.url : `https://${link.url || link.domain || ''}`
     );
     pathname = parsed.pathname.toLowerCase();
+    search = parsed.search || '';
     hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
   } catch {
     hostname = (link.domain || '').toLowerCase().replace(/^www\./, '');
@@ -692,33 +795,51 @@ export function isGenericPortalLink(link: WebLinkItem, query = ''): boolean {
     return false;
   }
 
-  if (GENERIC_AGGREGATOR_DOMAINS.some((d) => combinedUrl.includes(d))) {
-    return true;
+  const isBareOrEmptyHub =
+    (segments.length === 0 && !search) ||
+    (segments.length === 1 &&
+      /^(id|en|id-id|en-us|home|index\.html?|jual|beli|sewa|hotel|mobil|properti|tanah|search|cari)$/i.test(
+        segments[0]
+      ) &&
+      !search) ||
+    (segments.length === 2 &&
+      /^(id|en|id-id|en-us)$/i.test(segments[0]) &&
+      /^(hotel|mobil|properti|tanah|jual|beli|sewa|home)$/i.test(segments[1]) &&
+      !search);
+
+  if (mode === 'listing') {
+    return isBareOrEmptyHub;
   }
 
-  const isHomepagePath =
-    pathname === '' ||
-    pathname === '/' ||
-    /^\/(id|en|id-id|en-us|home|index\.html?)\/?$/i.test(pathname);
-  const metaText = `${link.title || ''} ${link.snippet || ''}`;
-  if (
-    isHomepagePath &&
-    /\b(marketplace|jual\s+beli|situs\s+(?:jual|booking|belanja)|toko\s+online|portal\s+(?:otomotif|properti|kerja)|pesan\s+hotel|cari\s+.+\s+baru\s*(?:&|dan)\s*bekas|belanja\s+online|platform\s+jual)\b/i.test(
-      metaText
-    )
-  ) {
-    return true;
+  if (mode === 'research') {
+    if (GENERIC_AGGREGATOR_DOMAINS.some((d) => combinedUrl.includes(d))) {
+      return true;
+    }
+
+    const metaText = `${link.title || ''} ${link.snippet || ''}`;
+    if (
+      isBareOrEmptyHub &&
+      /\b(marketplace|jual\s+beli|situs\s+(?:jual|booking|belanja)|toko\s+online|portal\s+(?:otomotif|properti|kerja)|pesan\s+hotel|cari\s+.+\s+baru\s*(?:&|dan)\s*bekas|belanja\s+online|platform\s+jual)\b/i.test(
+        metaText
+      )
+    ) {
+      return true;
+    }
   }
 
   return false;
 }
 
-export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLinkItem[] {
+export function rankRecommendedLinks(
+  query: string,
+  links: WebLinkItem[],
+  mode: SearchMode = 'research'
+): WebLinkItem[] {
   const tokens = query
     .toLowerCase()
     .split(/\s+/)
     .map((t) => t.replace(/[^a-z0-9]/g, ''))
-    .filter((t) => t.length >= 2);
+    .filter((t) => t.length >= 2 && !RANK_STOPWORDS.has(t));
 
   return links
     .map((item, idx) => {
@@ -727,30 +848,70 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
       const snippetLow = (item.snippet || '').toLowerCase();
       const urlLow = (item.url || '').toLowerCase();
 
+      let matchedTokens = 0;
       for (const tk of tokens) {
-        if (titleLow.includes(tk)) score += 4;
-        if (snippetLow.includes(tk)) score += 2;
+        let hit = false;
+        if (titleLow.includes(tk)) {
+          score += 4;
+          hit = true;
+        }
+        if (snippetLow.includes(tk)) {
+          score += 2;
+          hit = true;
+        }
+        if (urlLow.includes(tk)) {
+          score += 3;
+          hit = true;
+        }
+        if (hit) matchedTokens++;
       }
-      if (EDITORIAL_DOMAINS.some((d) => urlLow.includes(d))) {
-        score += 7;
-      }
-      if (
-        /\b\d+\s+(?:hotel|tempat|laptop|hp|villa|resort|restoran|wisata|rekomendasi|pilihan|mobil|motor|suv|mpv|smartphone|kamera|cafe|produk|brand|merk|aplikasi)\b/i.test(
-          titleLow
-        ) ||
-        /\b(daftar|ulasan|review|terbaik|rekomendasi)\b/i.test(titleLow)
-      ) {
+      if (tokens.length >= 2 && matchedTokens === 0) {
+        score -= 8;
+      } else if (matchedTokens >= 2) {
         score += 6;
       }
-      if (RECOM_KEYWORDS.some((kw) => titleLow.includes(kw) || snippetLow.includes(kw))) {
-        score += 2;
+
+      if (isDefinitionOrNoiseLink(item, query, mode)) {
+        score -= 18;
       }
-      if (isGenericPortalLink(item, query)) {
+      if (isGenericPortalLink(item, query, mode)) {
         score -= 10;
       }
-      if (/\b(deals|discounts|booking|promo|sewa|pesan)\b/i.test(titleLow)) {
-        score -= 3;
+
+      if (mode === 'listing') {
+        if (
+          LISTING_DOMAINS.some((d) => urlLow.includes(d)) &&
+          !isGenericPortalLink(item, query, 'listing')
+        ) {
+          score += 9;
+        }
+        if (
+          /\b(dijual|jual|sewa|disewakan|rp\s?\d|juta|miliar|m2|m²|shm|hgb|nego|kavling|bekas|unit|lt\s*\d)\b/i.test(
+            `${titleLow} ${snippetLow}`
+          )
+        ) {
+          score += 6;
+        }
+      } else {
+        if (EDITORIAL_DOMAINS.some((d) => urlLow.includes(d))) {
+          score += 7;
+        }
+        if (
+          /\b\d+\s+(?:hotel|tempat|laptop|hp|villa|resort|restoran|wisata|rekomendasi|pilihan|mobil|motor|suv|mpv|smartphone|kamera|cafe|produk|brand|merk|aplikasi)\b/i.test(
+            titleLow
+          ) ||
+          /\b(daftar|ulasan|review|terbaik|rekomendasi)\b/i.test(titleLow)
+        ) {
+          score += 6;
+        }
+        if (RECOM_KEYWORDS.some((kw) => titleLow.includes(kw) || snippetLow.includes(kw))) {
+          score += 2;
+        }
+        if (/\b(deals|discounts|booking|promo|sewa|pesan)\b/i.test(titleLow)) {
+          score -= 3;
+        }
       }
+
       if (PENALTY_PATTERNS.some((p) => urlLow.includes(p))) {
         score -= 8;
       }
@@ -760,9 +921,17 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
     .map((x) => x.item);
 }
 
-export function filterNonGenericLinks(links: WebLinkItem[], query = ''): WebLinkItem[] {
-  const nonGeneric = links.filter((l) => !isGenericPortalLink(l, query));
-  return nonGeneric.length > 0 ? nonGeneric : links;
+export function filterNonGenericLinks(
+  links: WebLinkItem[],
+  query = '',
+  mode: SearchMode = 'research'
+): WebLinkItem[] {
+  const clean = links.filter(
+    (l) => !isDefinitionOrNoiseLink(l, query, mode) && !isGenericPortalLink(l, query, mode)
+  );
+  if (clean.length > 0) return clean;
+  const noDef = links.filter((l) => !isDefinitionOrNoiseLink(l, query, mode));
+  return noDef.length > 0 ? noDef : links;
 }
 
 export async function fetchPageContent(link: WebLinkItem): Promise<WebPageDigest> {
@@ -1894,6 +2063,139 @@ if ($usedSubmit) { Write-Output "TYPED_AND_SUBMITTED" } else { Write-Output "TYP
   } finally {
     await new Promise((r) => setTimeout(r, 120));
     if (prevClip !== opts.text) {
+      clipboard.writeText(prevClip);
+    }
+  }
+}
+
+export async function getActiveWindowBrief(): Promise<ActiveWindowBrief> {
+  if (!isWindows) {
+    return { hwnd: 0, processName: '', windowTitle: '', isBrowser: false };
+  }
+  try {
+    const skipPid = process.pid;
+    const psScript = `
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class BriefWin {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+  public static IntPtr FindTopNonUltronWindow(int skipPid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") return true;
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title) || title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      if ((r.Right - r.Left) < 260 || (r.Bottom - r.Top) < 180 || r.Right <= 0 || r.Bottom <= 0) return true;
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+$h = [BriefWin]::FindTopNonUltronWindow(${skipPid})
+if ($h -eq [IntPtr]::Zero) {
+  Write-Output "0||"
+  exit 0
+}
+$pId = 0
+[BriefWin]::GetWindowThreadProcessId($h, [ref]$pId) | Out-Null
+$pn = ""
+try {
+  $p = Get-Process -Id $pId -ErrorAction SilentlyContinue
+  if ($p) { $pn = $p.ProcessName }
+} catch {}
+$sb = New-Object System.Text.StringBuilder 512
+[BriefWin]::GetWindowText($h, $sb, 512) | Out-Null
+$wt = $sb.ToString().Trim() -replace "[\\r\\n|]+", " "
+Write-Output "$($h.ToInt64())|$pn|$wt"
+`;
+    const out = (await runPowerShellRaw(psScript, 3500)).trim();
+    const parts = out.split('|');
+    const hwnd = Number(parts[0] || 0) || 0;
+    const processName = (parts[1] || '').trim();
+    const windowTitle = parts.slice(2).join('|').trim();
+    return {
+      hwnd,
+      processName,
+      windowTitle,
+      isBrowser: /(chrome|msedge|brave|firefox|opera|vivaldi)/i.test(processName),
+    };
+  } catch {
+    return { hwnd: 0, processName: '', windowTitle: '', isBrowser: false };
+  }
+}
+
+export async function pasteIntoFocusedWindow(
+  text: string,
+  targetHwnd?: number,
+  pressEnter = false
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Paste ke jendela aktif hanya berjalan di Windows.' };
+  }
+  const prevClip = clipboard.readText();
+  const safeHwnd = targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : 0;
+  try {
+    clipboard.writeText(text);
+    const psScript = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class PasteHelper {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+}
+"@
+$hwnd = [IntPtr]${safeHwnd}
+if ($hwnd -ne [IntPtr]::Zero) {
+  [PasteHelper]::SetForegroundWindow($hwnd) | Out-Null
+  Start-Sleep -Milliseconds 100
+}
+[System.Windows.Forms.SendKeys]::SendWait("^v")
+${pressEnter ? `Start-Sleep -Milliseconds 180
+[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")` : ''}
+Write-Output "PASTED_OK"
+`;
+    await withUltronClickThrough(() => runPowerShellRaw(psScript, 7000), false);
+    return { success: true, output: `Berhasil menempel "${text}".` };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal menempel teks: ${msg}` };
+  } finally {
+    await new Promise((r) => setTimeout(r, 120));
+    if (prevClip !== text) {
       clipboard.writeText(prevClip);
     }
   }
