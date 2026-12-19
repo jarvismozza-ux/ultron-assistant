@@ -7,9 +7,12 @@ import {
   extractScreenWebLinks,
   fetchPageContent,
   filterNonGenericLinks,
+  findNearbySubmitButton,
+  findSearchInputOnScreen,
   getClipboardText,
   getSystemStats,
   inferTopicFromScreen,
+  isGenericPortalLink,
   lockWorkstation,
   mediaControl,
   minimizeAllWindows,
@@ -17,6 +20,7 @@ import {
   openLocalPath,
   openUrl,
   playMusic,
+  pressKeyOnScreen,
   rankRecommendedLinks,
   readActiveScreen,
   saveScreenshotToPictures,
@@ -27,6 +31,7 @@ import {
   searchWebSmart,
   stopBackgroundMusic,
   ToolResult,
+  typeAtScreenPoint,
   WebLinkItem,
 } from './pcControl';
 import {
@@ -132,6 +137,9 @@ const TYPO_DICTIONARY = [
   'pencet',
   'jelasin',
   'halaman',
+  'pencarian',
+  'bandingkan',
+  'scroll',
 ];
 
 const SHORT_TYPOS: Record<string, string> = {
@@ -165,6 +173,12 @@ const SHORT_TYPOS: Record<string, string> = {
   tlsuri: 'telusuri',
   googl: 'google',
   gugel: 'google',
+  ktik: 'ketik',
+  skrol: 'scroll',
+  scrol: 'scroll',
+  klom: 'kolom',
+  pncarian: 'pencarian',
+  pencarin: 'pencarian',
 };
 
 function levenshtein(a: string, b: string): number {
@@ -336,7 +350,7 @@ async function executeGoalComparisonOrQuestion(
 
   ctx?.onStreamChunk?.(`🔍 Lagi nyari perbandingan/info di Google buat "${searchQ}"...`);
   const rawResults = await searchWebSmart(searchQ, 6);
-  const curated = filterNonGenericLinks(rawResults);
+  const curated = filterNonGenericLinks(rawResults, searchQ);
   const targets = rankRecommendedLinks(searchQ, curated).slice(0, 3);
 
   if (targets.length === 0) {
@@ -393,9 +407,9 @@ async function executeWebResearch(
   let results = existingResults;
   if (results.length === 0) {
     const curatedQuery = /\b(daftar|review|ulasan)\b/i.test(query) ? query : `${query} daftar review`;
-    results = await searchWebSmart(curatedQuery, 7);
+    results = await searchWebSmart(curatedQuery, 8);
     if (results.length === 0 && curatedQuery !== query) {
-      results = await searchWebSmart(query, 7);
+      results = await searchWebSmart(query, 8);
     }
   }
 
@@ -414,7 +428,21 @@ async function executeWebResearch(
   if (specificIdx !== null && specificIdx >= 1 && specificIdx <= results.length) {
     targets = [results[specificIdx - 1]];
   } else {
-    const curatedPool = filterNonGenericLinks(results);
+    let curatedPool = filterNonGenericLinks(results, query);
+    if (results.every((r) => isGenericPortalLink(r, query))) {
+      const retryResults = await searchWebSmart(`${query} artikel rekomendasi ulasan`, 8);
+      if (retryResults.length > 0) {
+        const merged = [...results];
+        const seenUrls = new Set(merged.map((m) => m.url));
+        for (const item of retryResults) {
+          if (!seenUrls.has(item.url)) {
+            seenUrls.add(item.url);
+            merged.push(item);
+          }
+        }
+        curatedPool = filterNonGenericLinks(merged, query);
+      }
+    }
     ranked = rankRecommendedLinks(query, curatedPool);
     targets = ranked.slice(0, 3);
   }
@@ -432,13 +460,12 @@ async function executeWebResearch(
   } else {
     const loadedIdx = digests.findIndex((d) => d.loaded);
     bestDigestIdx = loadedIdx >= 0 ? loadedIdx : 0;
-    const chosenTarget = targets[bestDigestIdx] || ranked[0];
+    const chosenTarget = targets[bestDigestIdx] || targets[0];
     best = { ...chosenTarget, recommended: true };
     finalLinks = [
       best,
-      ...ranked
+      ...targets
         .filter((r) => r.url !== best.url)
-        .slice(0, 3)
         .map((r) => ({ ...r, recommended: false })),
     ];
   }
@@ -724,7 +751,15 @@ async function executeClickOnScreen(
     for (const tk of tokens) {
       if (elLow.includes(tk)) score += 4;
     }
-    if (score > 0 && (el.type === 'link' || el.type === 'button')) score += 2;
+    if (
+      score > 0 &&
+      (el.type === 'link' ||
+        el.type === 'button' ||
+        el.type === 'input' ||
+        el.type === 'combobox')
+    ) {
+      score += 2;
+    }
     if (score > bestScore) {
       bestScore = score;
       bestEl = el;
@@ -772,6 +807,165 @@ async function executeClickOnScreen(
   };
 }
 
+function resolveScreenSearchText(rawTextToType: string): string {
+  const cleaned = rawTextToType.trim().replace(/\s+/g, ' ');
+  const low = cleaned.toLowerCase();
+  const hasPronoun = /\b(nya|itu|tadi|tersebut|barangnya|produknya|mobilnya|hotelnya)\b/i.test(low);
+  const genericNoun = cleaned
+    .replace(/\b(nya|itu|tadi|tersebut)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const topicFallback =
+    activeGoal?.candidates?.[0] || activeGoal?.topic || lastWebQuery || '';
+
+  if (
+    !cleaned ||
+    /^(nya|itu|tadi|tersebut|barangnya|produknya|mobilnya|hotelnya)$/i.test(low) ||
+    (hasPronoun && genericNoun.split(/\s+/).filter(Boolean).length <= 1)
+  ) {
+    if (topicFallback) return topicFallback;
+    if (genericNoun) return genericNoun;
+  }
+
+  if (
+    hasPronoun &&
+    genericNoun &&
+    activeGoal?.topic &&
+    activeGoal.topic.toLowerCase().includes(genericNoun.toLowerCase())
+  ) {
+    return activeGoal.candidates?.[0] || activeGoal.topic;
+  }
+
+  return cleaned;
+}
+
+async function executeTypeAndSearchOnScreen(
+  params: {
+    textToType: string;
+    fieldHint?: string;
+    siteHint?: string;
+    pressEnter: boolean;
+  },
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  const resolvedText = resolveScreenSearchText(params.textToType);
+  if (!resolvedText) {
+    return {
+      success: false,
+      output: 'Mau aku ketikin apa di kolom pencariannya Bos? Sebut aja kata kuncinya!',
+    };
+  }
+
+  ctx?.onStreamChunk?.('👁️ Lagi nyari kolom pencarian di layar aktif...');
+  let snap = await readActiveScreen();
+  if (snap.success) {
+    lastScreenSnapshot = snap;
+  }
+
+  const cleanSiteHint = (params.siteHint || '')
+    .toLowerCase()
+    .replace(/\.(com|co\.id|id|net|org|io)\b/g, '')
+    .trim();
+
+  if (cleanSiteHint) {
+    const activeCtx = `${snap.url || ''} ${snap.windowTitle || ''} ${snap.processName || ''}`.toLowerCase();
+    if (!snap.success || !activeCtx.includes(cleanSiteHint)) {
+      ctx?.onStreamChunk?.(`🌐 Situs "${params.siteHint}" belum aktif di layar, aku bantu carikan "${resolvedText} ${params.siteHint}" di web...`);
+      return executeWebResearch(`${resolvedText} ${params.siteHint}`, [], null, ctx);
+    }
+  }
+
+  if (!snap.success) {
+    return {
+      success: false,
+      output: snap.error || 'Tidak ada jendela aplikasi/browser aktif yang terbaca Bos.',
+    };
+  }
+
+  let targetInput = findSearchInputOnScreen(snap, params.fieldHint);
+  if (!targetInput) {
+    return {
+      success: false,
+      output: `Aku sudah baca layar **${snap.windowTitle || snap.processName}**, tapi kolom pencarian${params.fieldHint ? ` "${params.fieldHint}"` : ''} belum kelihatan. Coba scroll ke atas/posisi kolom pencariannya dulu ya Bos!`,
+    };
+  }
+
+  if (targetInput.type === 'button') {
+    await clickScreenPoint(targetInput.x, targetInput.y, snap.hwnd);
+    await new Promise((r) => setTimeout(r, 380));
+    const reSnap = await readActiveScreen();
+    if (reSnap.success) {
+      snap = reSnap;
+      lastScreenSnapshot = reSnap;
+      const revealedInput = findSearchInputOnScreen(reSnap, params.fieldHint);
+      if (revealedInput && revealedInput.type !== 'button') {
+        targetInput = revealedInput;
+      }
+    }
+  }
+
+  const submitButton = params.pressEnter ? findNearbySubmitButton(snap, targetInput) : null;
+  ctx?.onStreamChunk?.(
+    `⌨️ Lagi gerakin mouse & ngetik "${resolvedText}" di "${targetInput.name}"...`
+  );
+
+  const typeRes = await typeAtScreenPoint({
+    x: targetInput.x,
+    y: targetInput.y,
+    text: resolvedText,
+    targetHwnd: snap.hwnd,
+    pressEnter: params.pressEnter,
+    clearExisting: true,
+    submitButton: submitButton ? { x: submitButton.x, y: submitButton.y } : null,
+  });
+
+  if (!typeRes.success) {
+    return typeRes;
+  }
+
+  upsertActiveGoal(
+    activeGoal?.active ? activeGoal.topic : resolvedText,
+    activeGoal?.candidates || []
+  );
+
+  const usedSubmit = typeRes.output.includes('tombol Cari');
+  if (params.pressEnter) {
+    await new Promise((r) => setTimeout(r, 1800));
+    const postSnap = await readActiveScreen();
+    if (postSnap.success) {
+      lastScreenSnapshot = postSnap;
+      const postLinks = extractScreenWebLinks(postSnap);
+      if (postLinks.length > 0) {
+        lastWebResults = postLinks.slice(0, 6);
+        lastWebQuery = resolvedText;
+      }
+      if (ctx?.enableLocalAiChat) {
+        const aiRes = await analyzeScreenWithOllama(
+          ctx.ollamaUrl || 'http://127.0.0.1:11434',
+          ctx.ollamaModel || 'qwen2.5:3b',
+          `Aku baru mengetik dan mencari "${resolvedText}" di ${postSnap.windowTitle || snap.windowTitle}. Jelaskan hasil utama yang muncul di layar sekarang dan tanya mau cek/klik yang mana.`,
+          postSnap,
+          postLinks,
+          ctx.onStreamChunk
+        );
+        if (aiRes.usedOllama && aiRes.reply) {
+          return {
+            success: true,
+            output: aiRes.reply,
+            ...(postLinks.length > 0 ? { links: postLinks.slice(0, 5) } : {}),
+          };
+        }
+      }
+    }
+  }
+
+  const submitNote = usedSubmit ? ' lalu klik tombol Cari' : params.pressEnter ? ' lalu tekan Enter' : '';
+  return {
+    success: true,
+    output: `Beres Bos! Sudah aku ketik **"${resolvedText}"** di kolom **"${targetInput.name}"** pada ${snap.windowTitle || snap.processName}${submitNote}. Mau aku scroll pelan-pelan atau cek hasil yang mana?`,
+  };
+}
+
 const WEB_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   yt: 'https://www.youtube.com',
@@ -791,8 +985,8 @@ const WEB_SHORTCUTS: Record<string, string> = {
 
 export const SKILL_LIST_INFO = [
   '• Telepon ChatGPT: "telepon ChatGPT" / "pengen ngobrol sama GPT"',
-  '• Baca & klik isi layar: "baca layar ini", "telusuri yg rekomen" (otomatis baca Chrome/layar), "klik <nama link/tombol>"',
-  '• Riset & telusuri web pintar: "cariin hotel di Bali" → "telusuri yg rekomen" / "buka nomor 1"',
+  '• Kontrol layar & website apa pun: "baca layar ini", "cari <kata> di kolom pencarian", "ketik <teks>", "isi kolom <nama> dengan <nilai>", "klik <nama link/tombol>", "scroll pelan2", "back/forward/refresh", "tekan enter/esc"',
+  '• Riset & telusuri web pintar: "cariin hotel di Bali" → "telusuri yg rekomen" / "buka nomor 1" / "bandingkan"',
   '• Putar lagu (latar): "lagi pengen dengerin lagu nih" / "mahalini dong puter"',
   '• Buka aplikasi: "bukain chrome dong" / "wa ku buka cuy"',
   '• Cari file PC (kata kunci bebas): "cari file yang ada kata laporan 2026"',
@@ -1126,7 +1320,7 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     }
   }
 
-  // 7a-0. Browser Back / Forward / Refresh ("back", "eh coba balik ke yang sebelumnya", "kembali")
+  // 7a-0. Browser Back / Forward / Refresh ("back", "eh coba balik ke yang sebelumnya", "maju", "refresh")
   const wantsBack =
     /^(?:eh\s+|coba\s+|tolong\s+)?(?:back|kembali|balik|mundur)(?:\s+ke\s+(?:yang\s+)?sebelumnya|\s+dulu|\s+aja)?$/i.test(
       lower
@@ -1134,16 +1328,29 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
     /\b(balik\s+ke\s+(?:halaman\s+|yang\s+)?sebelumnya|kembali\s+ke\s+(?:halaman\s+|yang\s+)?sebelumnya|halaman\s+sebelumnya)\b/i.test(
       lower
     );
-  if (wantsBack) {
+  const wantsForward =
+    /^(?:eh\s+|coba\s+|tolong\s+)?(?:forward|maju|lanjut\s+halaman)(?:\s+dulu|\s+aja)?$/i.test(
+      lower
+    ) || /\b(halaman\s+berikutnya|halaman\s+selanjutnya)\b/i.test(lower);
+  const wantsRefresh =
+    /^(?:eh\s+|coba\s+|tolong\s+)?(?:refresh|reload|muat\s+ulang)(?:\s+halaman|\s+web|\s+tab|\s+dulu|\s+aja)?$/i.test(
+      lower
+    );
+  if (wantsBack || wantsForward || wantsRefresh) {
+    const navAction: 'back' | 'forward' | 'refresh' = wantsForward
+      ? 'forward'
+      : wantsRefresh
+        ? 'refresh'
+        : 'back';
     return {
-      skillId: 'browser_back',
+      skillId: navAction === 'back' ? 'browser_back' : `browser_${navAction}`,
       toolName: 'browser_navigate',
-      args: { action: 'back' },
+      args: { action: navAction },
       nextPendingSlot: null,
-      run: async () => browserNavigate('back'),
+      run: async () => browserNavigate(navAction),
       formatReply: (res) => {
         if (!res.success) return res.output;
-        if (activeGoal?.active) {
+        if (navAction === 'back' && activeGoal?.active) {
           const candHint =
             activeGoal.candidates.length > 0
               ? ` Masih fokus di "${activeGoal.topic}" ya—mau cek opsi lain (${activeGoal.candidates.slice(0, 3).join(', ')}) atau bandingin?`
@@ -1152,6 +1359,163 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
         }
         return res.output;
       },
+    };
+  }
+
+  // 7a-0a. Keyboard shortcuts on active window ("tekan enter", "pencet esc", "tutup tab", "tab baru")
+  const pressKeyMatch = lower.match(
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:tekan|pencet|press)\s+(?:tombol\s+)?(enter|esc|escape|tab|page\s*down|page\s*up)$/i
+  );
+  const tabKeyMatch = lower.match(
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:buka\s+)?(tutup\s+tab|tab\s+baru)$/i
+  );
+  if (pressKeyMatch || tabKeyMatch) {
+    let keyAction: 'enter' | 'escape' | 'tab' | 'close_tab' | 'new_tab' | 'page_down' | 'page_up' =
+      'enter';
+    if (tabKeyMatch) {
+      keyAction = /tutup/i.test(tabKeyMatch[1]) ? 'close_tab' : 'new_tab';
+    } else if (pressKeyMatch) {
+      const k = pressKeyMatch[1].toLowerCase().replace(/\s+/g, '');
+      if (k === 'esc' || k === 'escape') keyAction = 'escape';
+      else if (k === 'tab') keyAction = 'tab';
+      else if (k === 'pagedown') keyAction = 'page_down';
+      else if (k === 'pageup') keyAction = 'page_up';
+      else keyAction = 'enter';
+    }
+    return {
+      skillId: 'press_key',
+      toolName: 'press_key',
+      args: { key: keyAction },
+      nextPendingSlot: null,
+      run: async () => pressKeyOnScreen(keyAction),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 7a-0c. Universal Type / Search inside active website or desktop input
+  const rawTrim = raw.trim();
+  const explicitTypeMatch = rawTrim.match(
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:ketik|ketikin|ketikkan|ktik|tulis|tulisin|tuliskan|isi|isiin|isikan|masukin|masukkan|type)\s+(.+)/i
+  );
+  const knownSitesRe =
+    /^(?:mobil123|tokopedia|shopee|lazada|blibli|bukalapak|olx|traveloka|tiket|agoda|booking|carmudi|carsome|oto|rumah123|wikipedia|amazon|linkedin|github|netflix|instagram|tiktok|facebook|twitter|reddit)(?:\.(?:com|co\.id|id|net|org))?$/i;
+  const searchBarCueRe =
+    /\b(?:kolom\s+(?:pencarian|cari|search|input)|kotak\s+pencarian|search\s*bar|search\s*box|di\s+web\s+ini|di\s+website\s+ini|di\s+situs\s+ini|di\s+halaman\s+ini|di\s+tab\s+ini|di\s+layar\s+ini|di\s*sini)\b/i;
+
+  let typePayload: {
+    textToType: string;
+    fieldHint?: string;
+    siteHint?: string;
+    pressEnter: boolean;
+  } | null = null;
+
+  if (explicitTypeMatch) {
+    const inner = explicitTypeMatch[1].trim();
+    const fillFieldFirst = inner.match(
+      /^(?:kolom|kotak|field)\s+(.+?)\s+(?:dengan|pake|pakai|=)\s+(.+)$/i
+    );
+    const typeIntoBar = inner.match(
+      /^(.+?)\s+(?:di|pada|dalam|ke)\s+(?:kolom\s+(?:pencarian|cari|search|input)|kotak\s+pencarian|search\s*bar|search\s*box)(?:\s+([a-z0-9.-]+))?\s*$/i
+    );
+    const typeIntoField = inner.match(
+      /^(.+?)\s+(?:di|pada|dalam|ke)\s+(?:kolom|kotak|field)\s+([^,.]+?)\s*$/i
+    );
+    if (fillFieldFirst) {
+      typePayload = {
+        fieldHint: fillFieldFirst[1].trim(),
+        textToType: fillFieldFirst[2].trim().replace(/^["']|["']$/g, ''),
+        pressEnter: /\b(lalu\s+enter|dan\s+cari)\b/i.test(rawTrim),
+      };
+    } else if (typeIntoBar) {
+      const siteCandidate = (typeIntoBar[2] || '').trim().replace(/[.,!?]+$/, '');
+      typePayload = {
+        textToType: typeIntoBar[1].trim().replace(/^["']|["']$/g, ''),
+        fieldHint: 'kolom pencarian',
+        ...(siteCandidate && !/^(ini|itu|nya|ya|dong)$/i.test(siteCandidate)
+          ? { siteHint: siteCandidate }
+          : {}),
+        pressEnter: true,
+      };
+    } else if (typeIntoField) {
+      typePayload = {
+        textToType: typeIntoField[1].trim().replace(/^["']|["']$/g, ''),
+        fieldHint: typeIntoField[2].trim(),
+        pressEnter: /\b(pencarian|search|cari|enter)\b/i.test(typeIntoField[2]),
+      };
+    } else {
+      typePayload = {
+        textToType: inner
+          .replace(/\s+(?:di\s+(?:sini|layar\s+ini|web\s+ini|kolom\s+pencarian)|terus\s+enter|lalu\s+enter)$/i, '')
+          .trim()
+          .replace(/^["']|["']$/g, ''),
+        pressEnter: /\b(cari|pencarian|search|enter)\b/i.test(rawTrim),
+      };
+    }
+  } else if (
+    /\b(cari|cariin|carikan|nyari|search|telusuri)\b/i.test(rawTrim) &&
+    !/\b(di\s*google|di\s*youtube|di\s*browser|di\s*internet|di\s*laptop|di\s*pc|di\s*folder|di\s*explorer)\b/i.test(
+      rawTrim
+    ) &&
+    (!/\b(file|folder|dokumen|lagu|musik|chatgpt|gpt)\b/i.test(rawTrim) ||
+      searchBarCueRe.test(rawTrim))
+  ) {
+    const barSearch = rawTrim.match(
+      /\b(?:cari|cariin|carikan|nyari|search|telusuri)\s+(.+?)\s+(?:di|pada|dalam|ke)\s+(?:kolom\s+(?:pencarian|cari|search|input)|kotak\s+pencarian|search\s*bar|search\s*box)(?:\s+([a-z0-9.-]+))?\s*(?:dong|ya|aja|dulu)?$/i
+    );
+    const onThisSiteSearch = rawTrim.match(
+      /\b(?:cari|cariin|carikan|nyari|search|telusuri)\s+(.+?)\s+(?:di|pada|dalam)\s+(?:web|website|situs|halaman|tab|layar)\s+ini\b|\b(?:cari|cariin|carikan|nyari|search|telusuri)\s+(.+?)\s+(?:di\s*sini|disini)\b/i
+    );
+    const inSiteSearch = rawTrim.match(
+      /\b(?:cari|cariin|carikan|nyari|search|telusuri)\s+(.+?)\s+(?:di|pada)\s+([a-z0-9.-]+)\s*(?:dong|ya|aja|dulu)?$/i
+    );
+
+    if (barSearch) {
+      const siteCandidate = (barSearch[2] || '').trim().replace(/[.,!?]+$/, '');
+      typePayload = {
+        textToType: barSearch[1].trim(),
+        fieldHint: 'kolom pencarian',
+        ...(siteCandidate && !/^(ini|itu|nya|ya|dong)$/i.test(siteCandidate)
+          ? { siteHint: siteCandidate }
+          : {}),
+        pressEnter: true,
+      };
+    } else if (onThisSiteSearch) {
+      typePayload = {
+        textToType: (onThisSiteSearch[1] || onThisSiteSearch[2] || '').trim(),
+        fieldHint: 'kolom pencarian',
+        pressEnter: true,
+      };
+    } else if (inSiteSearch) {
+      const siteToken = inSiteSearch[2].trim().replace(/[.,!?]+$/, '').toLowerCase();
+      const hasTld = /\.(com|co\.id|id|net|org|io)$/i.test(siteToken);
+      const isKnownSite = knownSitesRe.test(siteToken);
+      const snapCtx = `${lastScreenSnapshot?.url || ''} ${lastScreenSnapshot?.windowTitle || ''}`.toLowerCase();
+      const matchesActiveSnap = siteToken.length >= 4 && snapCtx.includes(siteToken);
+      if (hasTld || isKnownSite || matchesActiveSnap) {
+        typePayload = {
+          textToType: inSiteSearch[1].trim(),
+          fieldHint: 'kolom pencarian',
+          siteHint: siteToken,
+          pressEnter: true,
+        };
+      }
+    }
+  }
+
+  if (typePayload) {
+    const payload = typePayload;
+    return {
+      skillId: 'type_on_screen',
+      toolName: 'type_on_screen',
+      args: {
+        text: payload.textToType,
+        ...(payload.fieldHint ? { field: payload.fieldHint } : {}),
+        ...(payload.siteHint ? { site: payload.siteHint } : {}),
+        pressEnter: payload.pressEnter,
+      },
+      nextPendingSlot: null,
+      run: async (ctx) => executeTypeAndSearchOnScreen(payload, ctx),
+      formatReply: (res) => res.output,
     };
   }
 
@@ -1560,7 +1924,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       run: async (ctx) => {
         ctx?.onStreamChunk?.(`🔍 Lagi nyari "${webQ}"...`);
         lastWebQuery = webQ;
-        const results = await searchWebSmart(webQ, 5);
+        const rawResults = await searchWebSmart(webQ, 8);
+        const results = rankRecommendedLinks(
+          webQ,
+          filterNonGenericLinks(rawResults, webQ)
+        ).slice(0, 5);
+        upsertActiveGoal(webQ, []);
         if (explicitGoogle) {
           await searchWeb(webQ, 'google');
         }
@@ -1876,7 +2245,12 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
           nextPendingSlot: 'pick_web',
           run: async (ctx) => {
             ctx?.onStreamChunk?.(`🔍 Lagi nyari "${slotValue}"...`);
-            const results = await searchWebSmart(slotValue, 5);
+            const rawResults = await searchWebSmart(slotValue, 8);
+            const results = rankRecommendedLinks(
+              slotValue,
+              filterNonGenericLinks(rawResults, slotValue)
+            ).slice(0, 5);
+            upsertActiveGoal(slotValue, []);
             if (results.length > 0) {
               lastWebQuery = slotValue;
               lastWebResults = results;

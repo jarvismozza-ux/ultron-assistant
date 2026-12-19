@@ -23,10 +23,13 @@ export interface WebLinkItem {
 
 export interface ScreenElementItem {
   name: string;
-  type: 'link' | 'button';
+  type: 'link' | 'button' | 'input' | 'combobox' | 'ocr_line';
   url?: string;
   x: number;
   y: number;
+  w?: number;
+  h?: number;
+  value?: string;
 }
 
 export interface ScreenSnapshot {
@@ -579,6 +582,22 @@ const EDITORIAL_DOMAINS = [
   'hipwee.com',
   'wikipedia.org',
   'google.com/maps',
+  'oto.com',
+  'gridoto.com',
+  'otodriver.com',
+  'autonetmagz.com',
+  'jagatreview.com',
+  'gsmarena.com',
+  'katadata.co.id',
+  'suara.com',
+  'sindonews.com',
+  'merdeka.com',
+  'viva.co.id',
+  'brilio.net',
+  'my-best.id',
+  'mobil123.com/berita',
+  'carmudi.co.id/journal',
+  'autofun.co.id/berita',
 ];
 
 const GENERIC_AGGREGATOR_DOMAINS = [
@@ -596,6 +615,26 @@ const GENERIC_AGGREGATOR_DOMAINS = [
   'shopee.co.id',
   'lazada.co.id',
   'blibli.com',
+  'mobil123.com',
+  'olx.co.id',
+  'carmudi.co.id',
+  'carsome.id',
+  'caroline.id',
+  'moladin.com',
+  'seva.id',
+  'carro.id',
+  'bukalapak.com',
+  'zalora.',
+  'rumah123.com',
+  'lamudi.co.id',
+  '99.co',
+  'jobstreet.',
+  'glints.com',
+  'kalibrr.com',
+  'priceza.',
+  'iprice.',
+  'bhinneka.com',
+  'jakartanotebook.com',
 ];
 
 const RECOM_KEYWORDS = [
@@ -623,6 +662,57 @@ const PENALTY_PATTERNS = [
   '.pdf',
 ];
 
+export function isGenericPortalLink(link: WebLinkItem, query = ''): boolean {
+  const combinedUrl = `${link.url || ''} ${link.domain || ''}`.toLowerCase();
+  let pathname = '';
+  let hostname = '';
+  try {
+    const parsed = new URL(
+      /^https?:\/\//i.test(link.url || '') ? link.url : `https://${link.url || link.domain || ''}`
+    );
+    pathname = parsed.pathname.toLowerCase();
+    hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    hostname = (link.domain || '').toLowerCase().replace(/^www\./, '');
+  }
+
+  const rootBrand = hostname.split('.')[0] || '';
+  if (rootBrand.length >= 3 && query.toLowerCase().includes(rootBrand)) {
+    return false;
+  }
+
+  const segments = pathname.split('/').filter(Boolean);
+  const lastSlug = segments[segments.length - 1] || '';
+  const isEditorialPath =
+    /(berita|artikel|article|news|review|ulasan|blog|tips|panduan|guide|rekomendasi|terbaik|best|daftar|spesifikasi|journal|otomotif|lifestyle|travel)\b/i.test(
+      pathname
+    ) &&
+    (segments.length >= 2 || lastSlug.length >= 18);
+  if (isEditorialPath) {
+    return false;
+  }
+
+  if (GENERIC_AGGREGATOR_DOMAINS.some((d) => combinedUrl.includes(d))) {
+    return true;
+  }
+
+  const isHomepagePath =
+    pathname === '' ||
+    pathname === '/' ||
+    /^\/(id|en|id-id|en-us|home|index\.html?)\/?$/i.test(pathname);
+  const metaText = `${link.title || ''} ${link.snippet || ''}`;
+  if (
+    isHomepagePath &&
+    /\b(marketplace|jual\s+beli|situs\s+(?:jual|booking|belanja)|toko\s+online|portal\s+(?:otomotif|properti|kerja)|pesan\s+hotel|cari\s+.+\s+baru\s*(?:&|dan)\s*bekas|belanja\s+online|platform\s+jual)\b/i.test(
+      metaText
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLinkItem[] {
   const tokens = query
     .toLowerCase()
@@ -645,7 +735,7 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
         score += 7;
       }
       if (
-        /\b\d+\s+(?:hotel|tempat|laptop|hp|villa|resort|restoran|wisata|rekomendasi|pilihan)\b/i.test(
+        /\b\d+\s+(?:hotel|tempat|laptop|hp|villa|resort|restoran|wisata|rekomendasi|pilihan|mobil|motor|suv|mpv|smartphone|kamera|cafe|produk|brand|merk|aplikasi)\b/i.test(
           titleLow
         ) ||
         /\b(daftar|ulasan|review|terbaik|rekomendasi)\b/i.test(titleLow)
@@ -655,8 +745,8 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
       if (RECOM_KEYWORDS.some((kw) => titleLow.includes(kw) || snippetLow.includes(kw))) {
         score += 2;
       }
-      if (GENERIC_AGGREGATOR_DOMAINS.some((d) => urlLow.includes(d))) {
-        score -= 5;
+      if (isGenericPortalLink(item, query)) {
+        score -= 10;
       }
       if (/\b(deals|discounts|booking|promo|sewa|pesan)\b/i.test(titleLow)) {
         score -= 3;
@@ -670,11 +760,8 @@ export function rankRecommendedLinks(query: string, links: WebLinkItem[]): WebLi
     .map((x) => x.item);
 }
 
-export function filterNonGenericLinks(links: WebLinkItem[]): WebLinkItem[] {
-  const nonGeneric = links.filter((l) => {
-    const u = `${l.url} ${l.domain || ''}`.toLowerCase();
-    return !GENERIC_AGGREGATOR_DOMAINS.some((d) => u.includes(d));
-  });
+export function filterNonGenericLinks(links: WebLinkItem[], query = ''): WebLinkItem[] {
+  const nonGeneric = links.filter((l) => !isGenericPortalLink(l, query));
   return nonGeneric.length > 0 ? nonGeneric : links;
 }
 
@@ -1129,16 +1216,7 @@ $shotPath = '${safeShotPath}'
 $targetHwnd = [ScreenInspector]::FindTopNonUltronWindow($skipPid)
 
 if ($targetHwnd -eq [IntPtr]::Zero) {
-  $emptyJson = @{
-    hwnd = 0
-    processName = ""
-    windowTitle = ""
-    url = ""
-    ocrText = ""
-    uiaText = ""
-    elements = @()
-  } | ConvertTo-Json -Compress
-  [System.IO.File]::WriteAllText($outJsonPath, $emptyJson, [System.Text.Encoding]::UTF8)
+  [System.IO.File]::WriteAllText($outJsonPath, '{"hwnd":0,"processName":"","windowTitle":"","url":"","ocrText":"","uiaText":"","elements":[]}', [System.Text.Encoding]::UTF8)
   exit 0
 }
 
@@ -1165,31 +1243,66 @@ try {
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
   $root = [System.Windows.Automation.AutomationElement]::FromHandle($targetHwnd)
 
-  if ($procName -match 'chrome|msedge|brave|opera|vivaldi|firefox') {
-    $editCond = New-Object System.Windows.Automation.PropertyCondition(
-      [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-      [System.Windows.Automation.ControlType]::Edit
-    )
-    $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
-    foreach ($ed in $edits) {
-      if ($sw.ElapsedMilliseconds -gt 1200) { break }
-      $eName = ($ed.Current.Name + " " + $ed.Current.AutomationId).ToLower()
-      if ($eName -match 'address|alamat|search|url|bilah|cari|location') {
-        $vp = $null
-        if ($ed.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
-          $val = ($vp.Current.Value + "").Trim()
-          if ($val) {
-            if ($val -match '^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*|\\?.*)?$' -and $val -notmatch '^https?://') {
-              $val = "https://$val"
-            }
-            $browserUrl = $val
-            break
-          }
-        }
+  # 1. Scan ALL visible Edit elements (both browser in-page inputs and desktop app inputs)
+  $editCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Edit
+  )
+  $edits = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $editCond)
+  $scanEdit = 0
+  $keptEdits = 0
+  foreach ($ed in $edits) {
+    $scanEdit++
+    if ($scanEdit -gt 60 -or $keptEdits -ge 25 -or $sw.ElapsedMilliseconds -gt 1500) { break }
+    try {
+      if ($ed.Current.IsOffscreen) { continue }
+      $eName = ($ed.Current.Name + "").Trim() -replace '\\s+', ' '
+      $eAid = ($ed.Current.AutomationId + "").Trim()
+      $eHelp = ($ed.Current.HelpText + "").Trim() -replace '\\s+', ' '
+      $eVal = ""
+      $vp = $null
+      if ($ed.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+        $eVal = ($vp.Current.Value + "").Trim()
       }
-    }
+      $br = $ed.Current.BoundingRectangle
+      $isTopChromeBar = ($procName -match 'chrome|msedge|brave|opera|vivaldi|firefox') -and (
+        (-not $br.IsEmpty -and ($br.Top - $rect.Top) -lt 118) -or
+        (($eName + " " + $eAid).ToLower() -match 'address and search bar|bilah alamat|omnibox|urlbar')
+      )
+      if ($isTopChromeBar) {
+        if (-not $browserUrl -and $eVal) {
+          $val = $eVal
+          if ($val -match '^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*|\\?.*)?$' -and $val -notmatch '^https?://') {
+            $val = "https://$val"
+          }
+          $browserUrl = $val
+        }
+        continue
+      }
+      if ($br.IsEmpty -or $br.Width -lt 30 -or $br.Height -lt 14) { continue }
+      $cx = [int]($br.Left + ($br.Width / 2))
+      $cy = [int]($br.Top + ($br.Height / 2))
+      if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+      $label = $eName
+      if (-not $label) { $label = $eHelp }
+      if (-not $label) { $label = $eVal }
+      if (-not $label) { $label = $eAid }
+      if (-not $label) { $label = "(kolom input)" }
+      $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+      $elMap["name"] = [string]$label
+      $elMap["type"] = "input"
+      $elMap["url"] = ""
+      $elMap["x"] = $cx
+      $elMap["y"] = $cy
+      $elMap["w"] = [int]$br.Width
+      $elMap["h"] = [int]$br.Height
+      $elMap["value"] = [string]$eVal
+      $elements.Add($elMap)
+      $keptEdits++
+    } catch {}
   }
 
+  # 2. Scan visible Hyperlink elements
   $linkCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Hyperlink
@@ -1215,17 +1328,20 @@ try {
         $v = ($vp.Current.Value + "").Trim()
         if ($v -match '^https?://') { $href = $v }
       }
-      $elements.Add(@{
-        name = $nm
-        type = "link"
-        url = $href
-        x = $cx
-        y = $cy
-      })
+      $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+      $elMap["name"] = [string]$nm
+      $elMap["type"] = "link"
+      $elMap["url"] = [string]$href
+      $elMap["x"] = $cx
+      $elMap["y"] = $cy
+      $elMap["w"] = [int]$br.Width
+      $elMap["h"] = [int]$br.Height
+      $elements.Add($elMap)
       $keptLinks++
     } catch {}
   }
 
+  # 3. Scan visible Button elements
   $btnCond = New-Object System.Windows.Automation.PropertyCondition(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button
@@ -1235,7 +1351,7 @@ try {
   $keptBtns = 0
   foreach ($btn in $btns) {
     $scanBtn++
-    if ($scanBtn -gt 80 -or $keptBtns -ge 25 -or $sw.ElapsedMilliseconds -gt 3200) { break }
+    if ($scanBtn -gt 80 -or $keptBtns -ge 25 -or $sw.ElapsedMilliseconds -gt 3100) { break }
     try {
       if ($btn.Current.IsOffscreen) { continue }
       $nm = ($btn.Current.Name + "").Trim() -replace '\\s+', ' '
@@ -1245,14 +1361,60 @@ try {
       $cx = [int]($br.Left + ($br.Width / 2))
       $cy = [int]($br.Top + ($br.Height / 2))
       if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
-      $elements.Add(@{
-        name = $nm
-        type = "button"
-        url = ""
-        x = $cx
-        y = $cy
-      })
+      $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+      $elMap["name"] = [string]$nm
+      $elMap["type"] = "button"
+      $elMap["url"] = ""
+      $elMap["x"] = $cx
+      $elMap["y"] = $cy
+      $elMap["w"] = [int]$br.Width
+      $elMap["h"] = [int]$br.Height
+      $elements.Add($elMap)
       $keptBtns++
+    } catch {}
+  }
+
+  # 4. Scan visible ComboBox elements (dropdowns like Merek, Model, Semua Lokasi, etc.)
+  $cmbCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::ComboBox
+  )
+  $cmbs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cmbCond)
+  $scanCmb = 0
+  $keptCmbs = 0
+  foreach ($cmb in $cmbs) {
+    $scanCmb++
+    if ($scanCmb -gt 40 -or $keptCmbs -ge 15 -or $sw.ElapsedMilliseconds -gt 3600) { break }
+    try {
+      if ($cmb.Current.IsOffscreen) { continue }
+      $br = $cmb.Current.BoundingRectangle
+      if ($br.IsEmpty -or $br.Width -lt 24 -or $br.Height -lt 14) { continue }
+      if (($procName -match 'chrome|msedge|brave|opera|vivaldi|firefox') -and ($br.Top - $rect.Top) -lt 118) { continue }
+      $cx = [int]($br.Left + ($br.Width / 2))
+      $cy = [int]($br.Top + ($br.Height / 2))
+      if ($cx -lt $rect.Left -or $cx -gt $rect.Right -or $cy -lt $rect.Top -or $cy -gt $rect.Bottom) { continue }
+      $cName = ($cmb.Current.Name + "").Trim() -replace '\\s+', ' '
+      $cHelp = ($cmb.Current.HelpText + "").Trim() -replace '\\s+', ' '
+      $cVal = ""
+      $vp = $null
+      if ($cmb.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp)) {
+        $cVal = ($vp.Current.Value + "").Trim()
+      }
+      $label = $cName
+      if (-not $label) { $label = $cVal }
+      if (-not $label) { $label = $cHelp }
+      if (-not $label) { $label = "(dropdown)" }
+      $elMap = New-Object "System.Collections.Generic.Dictionary[string, object]"
+      $elMap["name"] = [string]$label
+      $elMap["type"] = "combobox"
+      $elMap["url"] = ""
+      $elMap["x"] = $cx
+      $elMap["y"] = $cy
+      $elMap["w"] = [int]$br.Width
+      $elMap["h"] = [int]$br.Height
+      $elMap["value"] = [string]$cVal
+      $elements.Add($elMap)
+      $keptCmbs++
     } catch {}
   }
 
@@ -1424,7 +1586,7 @@ $finalJson = $serializer.Serialize($payload)
 [System.IO.File]::WriteAllText($outJsonPath, $finalJson, [System.Text.Encoding]::UTF8)
 `;
 
-    const rawOut = await runPowerShellRaw(psScript, 15000);
+    const rawOut = await runPowerShellRaw(psScript, 18000);
     let jsonStr = '';
     if (tmpJsonOut) {
       try {
@@ -1528,6 +1690,31 @@ $finalJson = $serializer.Serialize($payload)
   }
 }
 
+async function withUltronClickThrough<T>(fn: () => Promise<T>, fadeWindows = false): Promise<T> {
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+  try {
+    for (const w of wins) {
+      w.setIgnoreMouseEvents(true);
+      if (fadeWindows) {
+        w.setOpacity(0.2);
+      }
+    }
+    if (fadeWindows && wins.length > 0) {
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return await fn();
+  } finally {
+    for (const w of wins) {
+      if (!w.isDestroyed()) {
+        if (fadeWindows) {
+          w.setOpacity(1);
+        }
+        w.setIgnoreMouseEvents(false);
+      }
+    }
+  }
+}
+
 export async function clickScreenPoint(
   x: number,
   y: number,
@@ -1538,15 +1725,20 @@ export async function clickScreenPoint(
   }
   try {
     const safeHwnd = targetHwnd && targetHwnd > 0 ? Math.floor(targetHwnd) : 0;
+    const tx = Math.round(x);
+    const ty = Math.round(y);
     const psScript = `
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class ClickHelper {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X; public int Y; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
 }
@@ -1556,20 +1748,349 @@ $hwnd = [IntPtr]${safeHwnd}
 if ($hwnd -ne [IntPtr]::Zero) {
   if ([ClickHelper]::IsIconic($hwnd)) { [ClickHelper]::ShowWindow($hwnd, 9) | Out-Null }
   [ClickHelper]::SetForegroundWindow($hwnd) | Out-Null
-  Start-Sleep -Milliseconds 180
+  Start-Sleep -Milliseconds 160
 }
-[ClickHelper]::SetCursorPos(${Math.round(x)}, ${Math.round(y)}) | Out-Null
-Start-Sleep -Milliseconds 50
+$pt = New-Object ClickHelper+POINT
+[ClickHelper]::GetCursorPos([ref]$pt) | Out-Null
+$sx = [double]$pt.X
+$sy = [double]$pt.Y
+$tx = [double]${tx}
+$ty = [double]${ty}
+for ($i = 1; $i -le 10; $i++) {
+  $t = $i / 10.0
+  $ease = 1.0 - [Math]::Pow(1.0 - $t, 2)
+  $nx = [int][Math]::Round($sx + ($tx - $sx) * $ease)
+  $ny = [int][Math]::Round($sy + ($ty - $sy) * $ease)
+  [ClickHelper]::SetCursorPos($nx, $ny) | Out-Null
+  Start-Sleep -Milliseconds 12
+}
+[ClickHelper]::SetCursorPos(${tx}, ${ty}) | Out-Null
+Start-Sleep -Milliseconds 45
 [ClickHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
 [ClickHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
 Write-Output "CLICKED"
 `;
-    await runPowerShellRaw(psScript, 8000);
-    return { success: true, output: `Berhasil klik di layar (${Math.round(x)}, ${Math.round(y)}).` };
+    await withUltronClickThrough(() => runPowerShellRaw(psScript, 9000), true);
+    return { success: true, output: `Berhasil klik di layar (${tx}, ${ty}).` };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, output: `Gagal klik di layar: ${msg}` };
   }
+}
+
+export interface TypeOnScreenOptions {
+  x: number;
+  y: number;
+  text: string;
+  targetHwnd?: number;
+  pressEnter?: boolean;
+  clearExisting?: boolean;
+  submitButton?: { x: number; y: number } | null;
+}
+
+export async function typeAtScreenPoint(opts: TypeOnScreenOptions): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Ketik di layar hanya berjalan di Windows.' };
+  }
+  const prevClip = clipboard.readText();
+  const tx = Math.round(opts.x);
+  const ty = Math.round(opts.y);
+  const safeHwnd = opts.targetHwnd && opts.targetHwnd > 0 ? Math.floor(opts.targetHwnd) : 0;
+  const doClear = opts.clearExisting !== false;
+  const doEnter = opts.pressEnter !== false;
+  const submitX = opts.submitButton && opts.submitButton.x > 0 ? Math.round(opts.submitButton.x) : 0;
+  const submitY = opts.submitButton && opts.submitButton.y > 0 ? Math.round(opts.submitButton.y) : 0;
+
+  try {
+    clipboard.writeText(opts.text);
+    const psScript = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class TypeHelper {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+}
+"@
+function Move-Smooth([int]$destX, [int]$destY) {
+  $pt = New-Object TypeHelper+POINT
+  [TypeHelper]::GetCursorPos([ref]$pt) | Out-Null
+  $sx = [double]$pt.X
+  $sy = [double]$pt.Y
+  $tx = [double]$destX
+  $ty = [double]$destY
+  for ($i = 1; $i -le 10; $i++) {
+    $t = $i / 10.0
+    $ease = 1.0 - [Math]::Pow(1.0 - $t, 2)
+    $nx = [int][Math]::Round($sx + ($tx - $sx) * $ease)
+    $ny = [int][Math]::Round($sy + ($ty - $sy) * $ease)
+    [TypeHelper]::SetCursorPos($nx, $ny) | Out-Null
+    Start-Sleep -Milliseconds 12
+  }
+  [TypeHelper]::SetCursorPos($destX, $destY) | Out-Null
+}
+[TypeHelper]::SetProcessDPIAware() | Out-Null
+$hwnd = [IntPtr]${safeHwnd}
+$beforeTitle = ""
+if ($hwnd -ne [IntPtr]::Zero) {
+  if ([TypeHelper]::IsIconic($hwnd)) { [TypeHelper]::ShowWindow($hwnd, 9) | Out-Null }
+  [TypeHelper]::SetForegroundWindow($hwnd) | Out-Null
+  Start-Sleep -Milliseconds 180
+  $sbB = New-Object System.Text.StringBuilder 512
+  [TypeHelper]::GetWindowText($hwnd, $sbB, 512) | Out-Null
+  $beforeTitle = $sbB.ToString().Trim()
+}
+Move-Smooth ${tx} ${ty}
+Start-Sleep -Milliseconds 40
+[TypeHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+[TypeHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 160
+${doClear ? `[System.Windows.Forms.SendKeys]::SendWait("^a")
+Start-Sleep -Milliseconds 60
+[System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
+Start-Sleep -Milliseconds 60` : ''}
+[System.Windows.Forms.SendKeys]::SendWait("^v")
+Start-Sleep -Milliseconds 220
+$usedSubmit = $false
+${doEnter ? `[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+Start-Sleep -Milliseconds 850` : ''}
+${doEnter && submitX > 0 && submitY > 0 ? `$afterTitle = $beforeTitle
+if ($hwnd -ne [IntPtr]::Zero) {
+  $sbA = New-Object System.Text.StringBuilder 512
+  [TypeHelper]::GetWindowText($hwnd, $sbA, 512) | Out-Null
+  $afterTitle = $sbA.ToString().Trim()
+}
+if ($afterTitle -eq $beforeTitle) {
+  Move-Smooth ${submitX} ${submitY}
+  Start-Sleep -Milliseconds 40
+  [TypeHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+  [TypeHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+  $usedSubmit = $true
+}` : ''}
+if ($usedSubmit) { Write-Output "TYPED_AND_SUBMITTED" } else { Write-Output "TYPED_OK" }
+`;
+    const out = (await withUltronClickThrough(() => runPowerShellRaw(psScript, 12000), true)).trim();
+    return {
+      success: true,
+      output: out.includes('TYPED_AND_SUBMITTED')
+        ? `Berhasil mengetik "${opts.text}" dan mengklik tombol Cari.`
+        : `Berhasil mengetik "${opts.text}" di layar.`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal mengetik di layar: ${msg}` };
+  } finally {
+    await new Promise((r) => setTimeout(r, 120));
+    if (prevClip !== opts.text) {
+      clipboard.writeText(prevClip);
+    }
+  }
+}
+
+export async function pressKeyOnScreen(
+  key: 'enter' | 'escape' | 'tab' | 'close_tab' | 'new_tab' | 'page_down' | 'page_up'
+): Promise<ToolResult> {
+  if (!isWindows) {
+    return { success: false, output: 'Kontrol tombol keyboard hanya berjalan di Windows.' };
+  }
+  const keyMap: Record<typeof key, { send: string; label: string }> = {
+    enter: { send: '{ENTER}', label: 'Enter' },
+    escape: { send: '{ESC}', label: 'Esc' },
+    tab: { send: '{TAB}', label: 'Tab' },
+    close_tab: { send: '^w', label: 'tutup tab (Ctrl+W)' },
+    new_tab: { send: '^t', label: 'tab baru (Ctrl+T)' },
+    page_down: { send: '{PGDN}', label: 'Page Down' },
+    page_up: { send: '{PGUP}', label: 'Page Up' },
+  };
+  const chosen = keyMap[key];
+  try {
+    const skipPid = process.pid;
+    const psScript = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class KeyHelper {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+  public static IntPtr FindTopWindow(int skipPid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+      int cloaked = 0;
+      if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int exStyle = GetWindowLong(hWnd, -20);
+      if ((exStyle & 0x00000080) != 0) return true;
+      StringBuilder cls = new StringBuilder(128);
+      GetClassName(hWnd, cls, 128);
+      string cName = cls.ToString();
+      if (cName == "Shell_TrayWnd" || cName == "Progman" || cName == "WorkerW" ||
+          cName == "NotifyIconOverflowWindow" || cName == "ForegroundStaging" ||
+          cName == "TopLevelWindowForOverflowXamlIsland") return true;
+      int pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == skipPid || pid == 0) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(hWnd, sb, 512);
+      string title = sb.ToString().Trim();
+      if (string.IsNullOrEmpty(title) || title.StartsWith("ULTRON", StringComparison.OrdinalIgnoreCase)) return true;
+      RECT r;
+      if (!GetWindowRect(hWnd, out r)) return true;
+      if ((r.Right - r.Left) < 260 || (r.Bottom - r.Top) < 180) return true;
+      found = hWnd;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+[KeyHelper]::SetProcessDPIAware() | Out-Null
+$hwnd = [KeyHelper]::FindTopWindow(${skipPid})
+if ($hwnd -eq [IntPtr]::Zero) {
+  Write-Output "NO_WINDOW"
+  exit 0
+}
+[KeyHelper]::SetForegroundWindow($hwnd) | Out-Null
+Start-Sleep -Milliseconds 140
+[System.Windows.Forms.SendKeys]::SendWait('${chosen.send}')
+Write-Output "KEY_OK"
+`;
+    const out = (await runPowerShellRaw(psScript, 8000)).trim();
+    if (out.includes('NO_WINDOW')) {
+      return { success: false, output: 'Tidak ada jendela aplikasi aktif yang bisa menerima tombol Bos.' };
+    }
+    return { success: true, output: `Siap Bos, sudah ku-tekan ${chosen.label}!` };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { success: false, output: `Gagal menekan tombol ${chosen.label}: ${msg}` };
+  }
+}
+
+export function findSearchInputOnScreen(
+  snapshot: ScreenSnapshot,
+  fieldHint?: string
+): ScreenElementItem | null {
+  const negativeRe =
+    /\b(email|e-mail|password|sandi|kata\s+sandi|login|masuk|telepon|phone|no\s*hp|username|captcha|voucher|kode\s+promo|newsletter|komentar|comment)\b/i;
+  const searchKwRe =
+    /(cari|search|telusuri|temukan|ketik|apa\s+yang|mau\s+cari|mau\s+ke\s+mana|tujuan|keyword|kata\s+kunci|query|find|produk|barang|mobil|hotel|lokasi|kota|destinasi|filter|searchbox)/i;
+  const ocrSearchRe =
+    /(apa\s+yang\s+(?:sedang\s+)?(?:anda|kamu)\s+cari|cari\s+(?:di\s+|mobil|hotel|produk|barang|tiket|rumah|kerja|apa|sesuatu)|search(?:\s+for|\s+here|\.\.\.)?|ketik\s+(?:di\s+sini|kata\s+kunci|pencarian)|mau\s+(?:ke\s+mana|cari\s+apa)|tujuan|telusuri|temukan|masukkan\s+kata\s+kunci)/i;
+
+  const hintGenericWords = /^(kolom|pencarian|search|input|kotak|field|box|di|pada|form|bar|web|website)$/i;
+  const hintClean = (fieldHint || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-z0-9]/g, ''))
+    .filter((w) => w.length >= 2 && !hintGenericWords.test(w));
+
+  const candidates: Array<{ el: ScreenElementItem; score: number }> = [];
+
+  for (const el of snapshot.elements || []) {
+    if (el.x <= 0 || el.y <= 0) continue;
+    const nm = (el.name || '').trim();
+    const nmLow = nm.toLowerCase();
+    const valLow = (el.value || '').toLowerCase();
+    const combined = `${nmLow} ${valLow}`.trim();
+
+    if (hintClean.length > 0) {
+      let score = 0;
+      const hintPhrase = hintClean.join(' ');
+      if (hintPhrase && combined.includes(hintPhrase)) score += 12;
+      let tokenMatched = false;
+      for (const tk of hintClean) {
+        if (combined.includes(tk)) {
+          score += 6;
+          tokenMatched = true;
+        }
+      }
+      if (!tokenMatched) continue;
+      if (el.type === 'input') score += 10;
+      else if (el.type === 'combobox') score += 8;
+      else if (el.type === 'button') score += 4;
+      else if (el.type === 'ocr_line') score += 3;
+      candidates.push({ el, score });
+      continue;
+    }
+
+    if (negativeRe.test(combined)) continue;
+
+    if (el.type === 'input') {
+      let score = 15;
+      if (searchKwRe.test(combined)) score += 18;
+      if ((el.w || 0) >= 140) score += 5;
+      if ((el.h || 0) >= 24 && (el.h || 0) <= 70) score += 3;
+      candidates.push({ el, score });
+    } else if (el.type === 'ocr_line' && ocrSearchRe.test(nm)) {
+      candidates.push({ el, score: 22 });
+    } else if (el.type === 'button' && /^(cari|search|telusuri)$/i.test(nm)) {
+      candidates.push({ el, score: 6 });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const strong = candidates.find((c) => c.score >= 10);
+  if (strong) return strong.el;
+  const fallback = candidates.find((c) => c.score >= 6);
+  return fallback ? fallback.el : null;
+}
+
+export function findNearbySubmitButton(
+  snapshot: ScreenSnapshot,
+  inputEl: ScreenElementItem
+): ScreenElementItem | null {
+  const submitRe =
+    /^(cari|search|temukan|telusuri|cari\s+sekarang|cari\s+mobil|cari\s+hotel|cari\s+tiket|go|submit)$/i;
+  let best: { el: ScreenElementItem; isButton: boolean; dist: number } | null = null;
+
+  for (const el of snapshot.elements || []) {
+    if (el.type !== 'button' && el.type !== 'ocr_line') continue;
+    if (el.x === inputEl.x && el.y === inputEl.y) continue;
+    const nm = (el.name || '').trim();
+    if (!submitRe.test(nm)) continue;
+
+    const below =
+      el.y > inputEl.y + 8 && el.y - inputEl.y <= 200 && Math.abs(el.x - inputEl.x) <= 280;
+    const right =
+      el.x > inputEl.x + 20 && el.x - inputEl.x <= 420 && Math.abs(el.y - inputEl.y) <= 60;
+    if (!below && !right) continue;
+
+    const dist = Math.hypot(el.x - inputEl.x, el.y - inputEl.y);
+    const isButton = el.type === 'button';
+    if (
+      !best ||
+      (isButton && !best.isButton) ||
+      (isButton === best.isButton && dist < best.dist)
+    ) {
+      best = { el, isButton, dist };
+    }
+  }
+
+  return best ? best.el : null;
 }
 
 export async function scrollScreen(
@@ -1660,7 +2181,7 @@ for ($i = 0; $i -lt ${steps}; $i++) {
 }
 Write-Output "SCROLLED"
 `;
-    const out = (await runPowerShellRaw(psScript, 10000)).trim();
+    const out = (await withUltronClickThrough(() => runPowerShellRaw(psScript, 10000), false)).trim();
     if (out.includes('NO_WINDOW')) {
       return { success: false, output: 'Tidak ada jendela aplikasi aktif yang bisa di-scroll Bos.' };
     }
