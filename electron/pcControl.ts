@@ -1785,6 +1785,7 @@ export interface TypeOnScreenOptions {
   targetHwnd?: number;
   pressEnter?: boolean;
   clearExisting?: boolean;
+  isCombobox?: boolean;
   submitButton?: { x: number; y: number } | null;
 }
 
@@ -1796,8 +1797,9 @@ export async function typeAtScreenPoint(opts: TypeOnScreenOptions): Promise<Tool
   const tx = Math.round(opts.x);
   const ty = Math.round(opts.y);
   const safeHwnd = opts.targetHwnd && opts.targetHwnd > 0 ? Math.floor(opts.targetHwnd) : 0;
-  const doClear = opts.clearExisting !== false;
-  const doEnter = opts.pressEnter !== false;
+  const doClear = !opts.isCombobox && opts.clearExisting !== false;
+  const doEnter = opts.isCombobox ? true : opts.pressEnter !== false;
+  const postClickWaitMs = opts.isCombobox ? 280 : 160;
   const submitX = opts.submitButton && opts.submitButton.x > 0 ? Math.round(opts.submitButton.x) : 0;
   const submitY = opts.submitButton && opts.submitButton.y > 0 ? Math.round(opts.submitButton.y) : 0;
 
@@ -1854,16 +1856,16 @@ Move-Smooth ${tx} ${ty}
 Start-Sleep -Milliseconds 40
 [TypeHelper]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
 [TypeHelper]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 160
+Start-Sleep -Milliseconds ${postClickWaitMs}
 ${doClear ? `[System.Windows.Forms.SendKeys]::SendWait("^a")
 Start-Sleep -Milliseconds 60
 [System.Windows.Forms.SendKeys]::SendWait("{BACKSPACE}")
 Start-Sleep -Milliseconds 60` : ''}
 [System.Windows.Forms.SendKeys]::SendWait("^v")
-Start-Sleep -Milliseconds 220
+Start-Sleep -Milliseconds ${opts.isCombobox ? 320 : 220}
 $usedSubmit = $false
 ${doEnter ? `[System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
-Start-Sleep -Milliseconds 850` : ''}
+Start-Sleep -Milliseconds ${opts.isCombobox ? 300 : 850}` : ''}
 ${doEnter && submitX > 0 && submitY > 0 ? `$afterTitle = $beforeTitle
 if ($hwnd -ne [IntPtr]::Zero) {
   $sbA = New-Object System.Text.StringBuilder 512
@@ -2018,13 +2020,23 @@ export function findSearchInputOnScreen(
     const combined = `${nmLow} ${valLow}`.trim();
 
     if (hintClean.length > 0) {
+      const FIELD_SYNONYMS: Record<string, string[]> = {
+        lokasi: ['kota', 'daerah', 'wilayah', 'area', 'location', 'city', 'tujuan', 'provinsi'],
+        kota: ['lokasi', 'daerah', 'city', 'location', 'area'],
+        merek: ['merk', 'brand', 'make'],
+        merk: ['merek', 'brand', 'make'],
+        harga: ['price', 'budget', 'rp', 'minimal', 'maksimal'],
+        model: ['tipe', 'type', 'varian', 'seri'],
+        urutkan: ['sort', 'urut', 'filter'],
+      };
       let score = 0;
       const hintPhrase = hintClean.join(' ');
       if (hintPhrase && combined.includes(hintPhrase)) score += 12;
       let tokenMatched = false;
       for (const tk of hintClean) {
-        if (combined.includes(tk)) {
-          score += 6;
+        const variants = [tk, ...(FIELD_SYNONYMS[tk] || [])];
+        if (variants.some((v) => combined.includes(v))) {
+          score += combined.includes(tk) ? 6 : 4;
           tokenMatched = true;
         }
       }

@@ -198,6 +198,12 @@ function levenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+const TYPO_SAFE_WORDS = new Set([
+  'lalu', 'baru', 'dari', 'satu', 'tahu', 'terus', 'trus', 'lokasi', 'kota',
+  'hari', 'buku', 'suka', 'kata', 'nama', 'lama', 'sama', 'kaya', 'bisa', 'atau',
+  'kami', 'kamu', 'pada', 'sini', 'situ', 'mana', 'kapan', 'foto', 'video',
+]);
+
 function normalizeTypos(text: string): string {
   return text
     .split(/\s+/)
@@ -205,7 +211,9 @@ function normalizeTypos(text: string): string {
       const clean = word.toLowerCase().replace(/[^a-z0-9]/g, '');
       if (!clean) return word;
       if (SHORT_TYPOS[clean]) return SHORT_TYPOS[clean];
-      if (clean.length < 4 || TYPO_DICTIONARY.includes(clean)) return word;
+      if (clean.length < 4 || TYPO_DICTIONARY.includes(clean) || TYPO_SAFE_WORDS.has(clean)) {
+        return word;
+      }
 
       const maxDist = clean.length >= 6 ? 2 : 1;
       let bestWord = word;
@@ -966,6 +974,238 @@ async function executeTypeAndSearchOnScreen(
   };
 }
 
+export interface MultiStepScreenPlan {
+  openSiteFirst?: string;
+  mainQuery?: string;
+  filters: Array<{ fieldHint: string; value: string }>;
+}
+
+const MULTI_FIELD_KEYS_RE =
+  /\b(lokasi|kota|daerah|wilayah|area|merek|merk|model|tipe|tahun|harga|budget|kategori)\b/i;
+
+export function parseMultiStepScreenCommand(rawText: string): MultiStepScreenPlan | null {
+  let rest = rawText.trim();
+  if (!rest) return null;
+
+  let openSiteFirst: string | undefined;
+  const openChain = rest.match(
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:buka|bukain|bukakan|open)\s+([a-z0-9.-]+)\s*(?:,|lalu|terus|trus|kemudian|dan)\s+(.+)$/i
+  );
+  if (openChain) {
+    openSiteFirst = openChain[1].trim().toLowerCase();
+    rest = openChain[2].trim();
+  }
+
+  const hasVerb =
+    /^(?:tolong\s+|coba\s+|eh\s+)?(?:cari|cariin|carikan|nyari|search|cek|cekin|ketik|ketikin|isi|isiin|pilih)\s+/i.test(
+      rest
+    );
+  if (!hasVerb && !openSiteFirst) return null;
+
+  const hasFieldCue = MULTI_FIELD_KEYS_RE.test(rest);
+  if (!hasFieldCue && !openSiteFirst) return null;
+
+  // Strip leading action verb
+  let body = rest
+    .replace(
+      /^(?:tolong\s+|coba\s+|eh\s+)?(?:cari|cariin|carikan|nyari|search|cek|cekin|ketik|ketikin|isi|isiin|pilih)\s+/i,
+      ''
+    )
+    .replace(/\b(?:di|pada)\s+(?:kolom\s+(?:pencarian|cari|search)|web\s+ini|website\s+ini|situs\s+ini)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!body) return null;
+
+  const fieldSplitRe =
+    /\b(lokasi|kota|daerah|wilayah|area|merek|merk|model|tipe|tahun|harga|budget|kategori)\b/gi;
+  const matches = Array.from(body.matchAll(fieldSplitRe));
+
+  if (matches.length === 0) {
+    if (openSiteFirst && body) {
+      return { openSiteFirst, mainQuery: body, filters: [] };
+    }
+    return null;
+  }
+
+  const firstIdx = matches[0].index ?? 0;
+  const rawMain = body.slice(0, firstIdx).replace(/[,]+$/g, '').trim();
+  const mainQuery = rawMain
+    ? rawMain.replace(/\b(?:di|pada|yang|yg)\s*$/i, '').trim()
+    : undefined;
+
+  const filters: Array<{ fieldHint: string; value: string }> = [];
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const fieldHint = m[1].toLowerCase();
+    const start = (m.index ?? 0) + m[0].length;
+    const end = i + 1 < matches.length ? (matches[i + 1].index ?? body.length) : body.length;
+    const rawVal = body
+      .slice(start, end)
+      .replace(/^[\s:=,]+/, '')
+      .replace(/^(?:di|ke|adalah|dengan|pake|pakai)\s+/i, '')
+      .replace(/[,.\s]+$/, '')
+      .trim();
+    if (rawVal) {
+      filters.push({ fieldHint, value: rawVal });
+    }
+  }
+
+  if (!mainQuery && filters.length === 0) return null;
+  if (!openSiteFirst && filters.length === 0) return null;
+
+  return {
+    ...(openSiteFirst ? { openSiteFirst } : {}),
+    ...(mainQuery ? { mainQuery } : {}),
+    filters,
+  };
+}
+
+async function executeMultiStepOnScreen(
+  plan: MultiStepScreenPlan,
+  ctx?: SkillRunContext
+): Promise<ToolResult> {
+  if (plan.openSiteFirst) {
+    const siteKey = plan.openSiteFirst.toLowerCase();
+    const targetUrl =
+      WEB_SHORTCUTS[siteKey] ||
+      (/^https?:\/\//i.test(siteKey)
+        ? siteKey
+        : siteKey.includes('.')
+          ? `https://${siteKey}`
+          : `https://www.${siteKey}.com`);
+    ctx?.onStreamChunk?.(`🌐 Membuka ${targetUrl} dulu Bos...`);
+    await openUrl(targetUrl);
+    await new Promise((r) => setTimeout(r, 2600));
+  }
+
+  ctx?.onStreamChunk?.('👁️ Lagi membaca kolom pencarian & filter di layar aktif...');
+  const snap = await readActiveScreen();
+  if (!snap.success) {
+    return {
+      success: false,
+      output: snap.error || 'Tidak ada jendela aplikasi/browser aktif yang terbaca Bos.',
+    };
+  }
+  lastScreenSnapshot = snap;
+
+  const actionsDone: string[] = [];
+  const actionsMissed: string[] = [];
+  let anchorEl = findSearchInputOnScreen(snap);
+
+  if (plan.mainQuery) {
+    const mainVal = resolveScreenSearchText(plan.mainQuery);
+    if (anchorEl) {
+      ctx?.onStreamChunk?.(`⌨️ Lagi mengetik "${mainVal}" di "${anchorEl.name}"...`);
+      const res = await typeAtScreenPoint({
+        x: anchorEl.x,
+        y: anchorEl.y,
+        text: mainVal,
+        targetHwnd: snap.hwnd,
+        pressEnter: plan.filters.length === 0,
+        clearExisting: true,
+        isCombobox: anchorEl.type === 'combobox',
+        submitButton:
+          plan.filters.length === 0 ? findNearbySubmitButton(snap, anchorEl) : null,
+      });
+      if (res.success) {
+        actionsDone.push(`ketik "${mainVal}" di "${anchorEl.name}"`);
+      } else {
+        actionsMissed.push(`kolom pencarian (${mainVal})`);
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    } else {
+      actionsMissed.push(`kolom pencarian utama (${mainVal})`);
+    }
+  }
+
+  let lastFieldEl = anchorEl;
+  for (const f of plan.filters) {
+    const fieldEl = findSearchInputOnScreen(snap, f.fieldHint);
+    if (fieldEl) {
+      lastFieldEl = fieldEl;
+      ctx?.onStreamChunk?.(`🎯 Mengisi ${f.fieldHint} "${f.value}" di "${fieldEl.name}"...`);
+      const res = await typeAtScreenPoint({
+        x: fieldEl.x,
+        y: fieldEl.y,
+        text: f.value,
+        targetHwnd: snap.hwnd,
+        pressEnter: false,
+        clearExisting: true,
+        isCombobox: fieldEl.type === 'combobox',
+      });
+      if (res.success) {
+        actionsDone.push(`${f.fieldHint} "${f.value}" (${fieldEl.name})`);
+      } else {
+        actionsMissed.push(`${f.fieldHint} "${f.value}"`);
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    } else {
+      actionsMissed.push(`${f.fieldHint} "${f.value}"`);
+    }
+  }
+
+  if (actionsDone.length === 0) {
+    return {
+      success: false,
+      output: `Aku sudah baca layar **${snap.windowTitle || snap.processName}**, tapi kolom yang diminta (${actionsMissed.join(', ')}) belum terlihat di layar. Coba scroll ke posisi form pencariannya dulu ya Bos!`,
+    };
+  }
+
+  if (plan.filters.length > 0) {
+    const submitTarget =
+      (anchorEl && findNearbySubmitButton(snap, anchorEl)) ||
+      (lastFieldEl && findNearbySubmitButton(snap, lastFieldEl));
+    if (submitTarget) {
+      await clickScreenPoint(submitTarget.x, submitTarget.y, snap.hwnd);
+      actionsDone.push(`klik "${submitTarget.name}"`);
+    } else {
+      await pressKeyOnScreen('enter');
+      actionsDone.push('tekan Enter');
+    }
+  }
+
+  const goalLabel = [plan.mainQuery, ...plan.filters.map((f) => `${f.fieldHint} ${f.value}`)]
+    .filter(Boolean)
+    .join(' ');
+  upsertActiveGoal(goalLabel || activeGoal?.topic || 'pencarian web', activeGoal?.candidates || []);
+
+  await new Promise((r) => setTimeout(r, 1800));
+  const postSnap = await readActiveScreen();
+  if (postSnap.success) {
+    lastScreenSnapshot = postSnap;
+    const postLinks = extractScreenWebLinks(postSnap);
+    if (postLinks.length > 0) {
+      lastWebResults = postLinks.slice(0, 6);
+      lastWebQuery = goalLabel;
+    }
+    if (ctx?.enableLocalAiChat) {
+      const aiRes = await analyzeScreenWithOllama(
+        ctx.ollamaUrl || 'http://127.0.0.1:11434',
+        ctx.ollamaModel || 'qwen2.5:3b',
+        `Aku baru menjalankan di layar: ${actionsDone.join(', ')}. Jelaskan opsi A, B, C, D yang tampil di layar sekarang, kasih saran terbaik, dan tanya kebutuhan Bos berikutnya.`,
+        postSnap,
+        postLinks,
+        ctx.onStreamChunk
+      );
+      if (aiRes.usedOllama && aiRes.reply) {
+        return {
+          success: true,
+          output: aiRes.reply,
+          ...(postLinks.length > 0 ? { links: postLinks.slice(0, 5) } : {}),
+        };
+      }
+    }
+  }
+
+  const missNote =
+    actionsMissed.length > 0 ? ` (yang belum terlihat: ${actionsMissed.join(', ')})` : '';
+  return {
+    success: true,
+    output: `Beres Bos! Sudah aku jalankan berurutan: ${actionsDone.join(' → ')}${missNote}. Mau aku scroll pelan-pelan atau cek salah satu hasilnya?`,
+  };
+}
+
 const WEB_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   yt: 'https://www.youtube.com',
@@ -1388,6 +1628,23 @@ export function matchLocalSkill(userText: string): SkillMatch | null {
       args: { key: keyAction },
       nextPendingSlot: null,
       run: async () => pressKeyOnScreen(keyAction),
+      formatReply: (res) => res.output,
+    };
+  }
+
+  // 7a-0b2. Multi-step / multi-field screen command ("buka mobil123 lalu cari toyota lokasi semarang", "coba cek toyota lokasi semarang")
+  const multiStepPlan = parseMultiStepScreenCommand(raw);
+  if (multiStepPlan) {
+    return {
+      skillId: 'multi_step_screen',
+      toolName: 'multi_step_screen',
+      args: {
+        ...(multiStepPlan.openSiteFirst ? { site: multiStepPlan.openSiteFirst } : {}),
+        ...(multiStepPlan.mainQuery ? { query: multiStepPlan.mainQuery } : {}),
+        filters: multiStepPlan.filters,
+      },
+      nextPendingSlot: null,
+      run: async (ctx) => executeMultiStepOnScreen(multiStepPlan, ctx),
       formatReply: (res) => res.output,
     };
   }
